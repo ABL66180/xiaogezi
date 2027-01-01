@@ -1,5 +1,5 @@
 /* 小格子 Service Worker：预缓存应用外壳 + 示例插图，离线可用 */
-const VERSION = 'xgz-v1';
+const VERSION = 'xgz-v2';
 const PRECACHE = [
   './',
   './index.html',

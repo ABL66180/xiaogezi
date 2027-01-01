@@ -43,19 +43,47 @@ window.addEventListener('appinstalled', () => {
   scheduleRender();
 });
 
-function openInstallGuide() {
+function openInstallGuide(opts = {}) {
+  const afterAccept = !!(opts && opts.afterAccept);
+  const desc = afterAccept
+    ? '浏览器已经确认安装，但有些安卓系统会拦住「创建桌面快捷方式」，图标可能没放到桌面上。按下面三步找找看：'
+    : '小格子是网页做的 App（PWA），不用去应用商店下载。装到桌面后会有自己的图标，打开就是全屏，也能离线用。';
+  const steps = afterAccept
+    ? `<div class="guide-step"><i>1</i><div>先翻到 <b>桌面最后一页</b>，或者上滑进入 <b>「全部应用」</b> 搜 <b>小格子</b>。</div></div>
+        <div class="guide-step"><i>2</i><div>还是没有：到 <b>系统设置 → 应用管理 → 你用的浏览器（Edge / Chrome）→ 权限</b>，把 <b>「创建桌面快捷方式」</b> 打开。</div></div>
+        <div class="guide-step"><i>3</i><div>回到浏览器刷新页面，再点右上角的「装到桌面」重试一次；也可以换 <b>Chrome</b> 打开本页重新装。</div></div>`
+    : `<div class="guide-step"><i>1</i><div>如果是在微信 / QQ 里点开的：先点右上角「…」，选 <b>在浏览器中打开</b>。</div></div>
+        <div class="guide-step"><i>2</i><div>用 <b>Chrome / Edge / 手机自带浏览器</b>打开后，点地址栏右侧的 <b>安装</b> 图标，或者菜单 ${icon('chev', '')} 里的 <b>「安装应用 / 添加到主屏幕」</b>（Edge 的菜单可能需要向左滑到第二页）。</div></div>
+        <div class="guide-step"><i>3</i><div>回到桌面，点「小格子」图标打开。以后都从桌面图标进，数据都在这台手机里。</div></div>`;
+  const note = afterAccept ? ''
+    : `<div class="guide-note"><b>桌面找不到图标？</b>先看看桌面最后一页和「全部应用」；还是没有，就到 <b>系统设置 → 应用管理 → 浏览器 → 权限</b> 里允许「创建桌面快捷方式」，再回来装一次。</div>`;
   openSheet({
-    title: '装到桌面，像 App 一样用',
-    body: `<p class="sheet-desc">小格子是网页做的 App（PWA），不用去应用商店下载。装到桌面后会有自己的图标，打开就是全屏，也能离线用。</p>
-      <div class="guide-steps">
-        <div class="guide-step"><i>1</i><div>如果是在微信 / QQ 里点开的：先点右上角「…」，选 <b>在浏览器中打开</b>。</div></div>
-        <div class="guide-step"><i>2</i><div>用 <b>Chrome / Edge / 手机自带浏览器</b>打开后，点地址栏右侧的 <b>安装</b> 图标，或者菜单 ${icon('chev', '')} 里的 <b>「安装应用 / 添加到主屏幕」</b>。</div></div>
-        <div class="guide-step"><i>3</i><div>回到桌面，点「小格子」图标打开。以后都从桌面图标进，数据都在这台手机里。</div></div>
-      </div>
+    title: afterAccept ? '装好了吗？桌面没看到看这里' : '装到桌面，像 App 一样用',
+    body: `<p class="sheet-desc">${desc}</p>
+      <div class="guide-steps">${steps}</div>
+      ${note}
       <div class="sheet-actions"><button class="btn coral" type="button" data-close>知道啦</button></div>`,
     onMount(sheet) {
       sheet.querySelector('[data-close]').addEventListener('click', () => closeSheet());
     },
+  });
+}
+
+// 等 system 真正把图标装上（appinstalled）；超时返回 false
+function waitForInstalled(ms) {
+  if (installed) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      window.removeEventListener('appinstalled', onEv);
+      resolve(v);
+    };
+    const onEv = () => finish(true);
+    const timer = setTimeout(() => finish(false), ms);
+    window.addEventListener('appinstalled', onEv, { once: true });
   });
 }
 
@@ -76,7 +104,15 @@ const installApi = {
         ]);
         if (!choice) { deferredPrompt = null; openInstallGuide(); return; }
         deferredPrompt = null;
-        if (choice.outcome === 'accepted') { installed = true; toast('装好啦，去桌面找「小格子」', 'ok'); return; }
+        if (choice.outcome === 'accepted') {
+          // userChoice 只代表用户点了确认，系统可能拦下「创建桌面快捷方式」：
+          // 以 appinstalled 事件为准，没等到就弹「桌面没看到看这里」的排查步骤
+          toast('已提交安装，正在放到桌面…');
+          const ok = await waitForInstalled(2600);
+          if (ok) return; // appinstalled 事件里会提示并刷新
+          openInstallGuide({ afterAccept: true });
+          return;
+        }
         toast('好，想装的时候再点这里');
         scheduleRender();
         return;
