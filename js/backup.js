@@ -178,6 +178,20 @@ export async function importBackup(file, mode = 'merge') {
 
 /* 触发浏览器下载 */
 export function downloadBlob(blob, filename) {
+  // 安卓安装包（WebView 壳）里 <a download> 对 blob: 无效，改走原生「保存到」对话框
+  if (window.__xgNative && window.XgzBridge && typeof window.XgzBridge.saveFile === 'function') {
+    try {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const raw = String(fr.result || '');
+        const b64 = raw.slice(raw.indexOf(',') + 1);
+        window.XgzBridge.saveFile(filename, b64);
+      };
+      fr.onerror = () => { try { window.XgzBridge.toast('文件读取失败'); } catch (e) { /* ignore */ } };
+      fr.readAsDataURL(blob);
+      return;
+    } catch (e) { /* 回退到浏览器下载 */ }
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

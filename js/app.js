@@ -15,13 +15,15 @@ import { render as renderShare } from './views/share.js';
 import { revokeBlobUrls, dropLayers, toast, openSheet, closeSheet, icon } from './ui.js';
 
 /* ---------------- 安装引导（Android Chrome / Edge） ---------------- */
+const NATIVE = window.__xgNative === true; // 安卓安装包（WebView 壳）里打开
 let deferredPrompt = null;
-let installed = false;
+let installed = NATIVE;
 try {
-  installed = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  installed = installed || window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 } catch (e) { /* ignore */ }
 
 function refreshInstalledFlag() {
+  if (NATIVE) { installed = true; return; }
   try {
     installed = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
     if (!installed && document.referrer && document.referrer.startsWith('android-app://')) installed = true;
@@ -88,7 +90,7 @@ function waitForInstalled(ms) {
 }
 
 const installApi = {
-  state() { return { installed, canPrompt: !!deferredPrompt }; },
+  state() { return { installed, canPrompt: !!deferredPrompt, native: NATIVE }; },
   async open() {
     refreshInstalledFlag();
     if (installed) { toast('已经装到桌面啦，从桌面图标打开就行'); return; }
@@ -265,6 +267,7 @@ function interceptLinks(e) {
 
 /* ---------------- Service Worker ---------------- */
 function registerSW() {
+  if (NATIVE) return; // 安装包里的页面来自本地 assets，不需要 Service Worker
   if (!('serviceWorker' in navigator)) return;
   const h = location.hostname;
   const ok = location.protocol === 'https:' || h === 'localhost' || h === '127.0.0.1' || h === '[::1]';

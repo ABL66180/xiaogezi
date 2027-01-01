@@ -5,7 +5,9 @@ import { icon, tabbar, toast, confirmSheet } from '../ui.js';
 
 export async function render(ctx) {
   const s = await stats();
-  const installed = ctx.install.state().installed;
+  const inst = ctx.install.state();
+  const installed = inst.installed;
+  const native = !!inst.native;
 
   const html = `
   <section class="page tabbed s-me">
@@ -32,11 +34,11 @@ export async function render(ctx) {
     <div class="me-usage">照片 ${s.photos} 张 · 占用约 ${fmtBytes(s.bytes)}</div>
 
     <div class="me-list">
-      <button class="me-row ${installed ? '' : 'highlight'}" type="button" data-install>
+      ${native ? '' : `<button class="me-row ${installed ? '' : 'highlight'}" type="button" data-install>
         <span class="sticker" style="background:var(--coral-soft);transform:rotate(-2deg)">${icon('install', '')}</span>
         <span class="me-row-main"><b>装到桌面${installed ? '（已装好）' : ''}</b><small>${installed ? '现在就是从桌面图标打开的' : '添加到主屏幕，以后像 App 一样打开'}</small></span>
         ${icon('chev', 'chev')}
-      </button>
+      </button>`}
       <a class="me-row" href="#/me/backup">
         <span class="sticker" style="background:var(--yellow-soft);transform:rotate(-2deg)">${icon('download', '')}</span>
         <span class="me-row-main"><b>备份与恢复</b><small>导出 / 导入整份数据，换手机不丢</small></span>
@@ -72,7 +74,8 @@ export async function render(ctx) {
     html,
     title: '我的',
     mount(root) {
-      root.querySelector('[data-install]').addEventListener('click', () => ctx.install.open());
+      const instBtn = root.querySelector('[data-install]');
+      if (instBtn) instBtn.addEventListener('click', () => ctx.install.open());
       root.querySelector('[data-clear]').addEventListener('click', async () => {
         const first = await confirmSheet({
           title: '清空所有数据？',

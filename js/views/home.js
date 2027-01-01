@@ -89,7 +89,7 @@ export async function render(ctx) {
         <h2>小格子</h2>
         <small>把家里的东西，一格一格收好</small>
       </div>
-      <button class="icon-btn" type="button" data-install aria-label="装到桌面">${icon('install')}</button>
+      ${ctx.install.state().native ? '' : `<button class="icon-btn" type="button" data-install aria-label="装到桌面">${icon('install')}</button>`}
     </header>
 
     <a class="home-search search-pill" href="#/search" aria-label="搜索东西">

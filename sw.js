@@ -1,5 +1,5 @@
 /* 小格子 Service Worker：预缓存应用外壳 + 示例插图，离线可用 */
-const VERSION = 'xgz-v2';
+const VERSION = 'xgz-v3';
 const PRECACHE = [
   './',
   './index.html',
@@ -58,29 +58,38 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // 页面导航：有网先取最新（避免老页面卡在缓存里），断网或超时回退缓存
   if (req.mode === 'navigate') {
-    e.respondWith(
-      caches.match('./index.html').then((cached) => {
-        const fresh = fetch(req).then((res) => {
-          if (res && res.ok) caches.open(VERSION).then((c) => c.put('./index.html', res.clone()));
-          return res;
-        }).catch(() => cached);
+    e.respondWith((async () => {
+      const cache = await caches.open(VERSION);
+      const cached = (await cache.match('./index.html')) || (await cache.match('./'));
+      try {
+        const fresh = await Promise.race([
+          fetch(req, { cache: 'no-store' }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3500)),
+        ]);
+        if (fresh && fresh.ok) {
+          cache.put('./index.html', fresh.clone()).catch(() => {});
+          return fresh;
+        }
         return cached || fresh;
-      })
-    );
+      } catch (err) {
+        return cached || Response.error();
+      }
+    })());
     return;
   }
 
-  e.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
-        if (res && res.ok && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put(req, copy));
-        }
-        return res;
-      });
-    })
-  );
+  // 其余同源资源：先用缓存（离线秒开），同时后台悄悄更新
+  e.respondWith((async () => {
+    const cache = await caches.open(VERSION);
+    const cached = await cache.match(req);
+    const network = fetch(req).then((res) => {
+      if (res && res.ok && res.type === 'basic') cache.put(req, res.clone()).catch(() => {});
+      return res;
+    }).catch(() => null);
+    if (cached) return cached;
+    const res = await network;
+    return res || Response.error();
+  })());
 });
