@@ -1,7 +1,7 @@
 /* 小格子 Service Worker：预缓存应用外壳 + 示例插图，离线可用
    改前端资源时把 VERSION 加一，同时把 js/util.js 里的 SW_VERSION 改成一样的值，
    网页打开时靠这两个值比对来提示「有新版本，刷新即可」 */
-const VERSION = 'xgz-v6';
+const VERSION = 'xgz-v7';
 const PRECACHE = [
   './',
   './index.html',
@@ -24,6 +24,10 @@ const PRECACHE = [
   './js/backup.js',
   './js/bulk.js',
   './js/seed.js',
+  './js/inventory.js',
+  './js/slim.js',
+  './js/recent.js',
+  './js/lightbox.js',
   './js/views/home.js',
   './js/views/search.js',
   './js/views/new-area.js',
@@ -35,6 +39,8 @@ const PRECACHE = [
   './js/views/categories.js',
   './js/views/share.js',
   './js/views/trash.js',
+  './js/views/loans.js',
+  './js/views/slim.js',
   './seed/seed.json',
   './seed/wardrobe.jpg',
   './seed/wardrobe-drawer.jpg',

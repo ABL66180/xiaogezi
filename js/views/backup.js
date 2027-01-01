@@ -5,6 +5,7 @@ import {
   buildBackup, inspectBackup, importBackup, downloadBlob, shareBlob, pickZipFile,
   getPreImport, clearPreImport, restorePreImport, savePreImport,
 } from '../backup.js';
+import { exportInventory } from '../inventory.js';
 import { stamp, fmtBytes, esc } from '../util.js';
 import { icon, busy, toast, openSheet, closeSheet, confirmSheet } from '../ui.js';
 
@@ -106,6 +107,13 @@ export async function render(ctx) {
       <button class="btn yellow block" type="button" data-act="import">${icon('import', '')}选备份文件导入</button>
     </div>
 
+    <div class="panel">
+      <h3>${icon('tag', '')}导出文字清单</h3>
+      <p>把全部储物区、格子、东西整理成一份 Markdown 文字清单（不含照片），适合打印、发给家人或留档。</p>
+      <p style="font-weight:700;color:var(--ink)">它只是给人看的清单，不能用来恢复数据；换手机请用上面的备份 zip。</p>
+      <button class="btn" type="button" data-act="list">${icon('download', '')}导出清单（.md）</button>
+    </div>
+
     ${pre ? `<div class="panel preimport-panel" id="preImportPanel">
       <h3>${icon('sparkle', '')}导入前的保护备份</h3>
       <p>上次「覆盖导入」之前，自动把当时手机里的数据存了一份：${pre.counts.areas} 个储物区 · ${pre.counts.items} 件东西 · ${fmtBytes(pre.size)}。</p>
@@ -152,6 +160,20 @@ export async function render(ctx) {
     }
   }
 
+  async function doList() {
+    const done = busy('正在整理清单…');
+    try {
+      const { text, filename, counts } = await exportInventory();
+      done();
+      downloadBlob(new Blob([text], { type: 'text/markdown;charset=utf-8' }), filename);
+      toast(`已导出文字清单：${counts.areas} 个储物区 · ${counts.items} 件东西`, 'ok');
+    } catch (e) {
+      done();
+      console.error(e);
+      toast('导出失败：' + (e && e.message ? e.message : '再试一次'));
+    }
+  }
+
   return {
     html,
     title: '备份与恢复',
@@ -160,6 +182,7 @@ export async function render(ctx) {
       root.querySelector('[data-act="export"]').addEventListener('click', () => doExport(false));
       root.querySelector('[data-act="share-export"]').addEventListener('click', () => doExport(true));
       root.querySelector('[data-act="import"]').addEventListener('click', runImport);
+      root.querySelector('[data-act="list"]').addEventListener('click', doList);
       const restorePre = root.querySelector('[data-act="restore-pre"]');
       if (restorePre) restorePre.addEventListener('click', async () => {
         const yes = await confirmSheet({

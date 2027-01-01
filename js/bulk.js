@@ -16,7 +16,7 @@ export function bulkBarHTML({ count, total, allSelected }) {
 }
 
 /* 选一个目标格子；没有可选格子或用户取消都返回 null（数据里没有别的格子时先由调用方提示） */
-export function pickTargetBox(data, { excludeId = '', title = '搬到哪一格' } = {}) {
+export function pickTargetBox(data, { excludeId = '', title = '搬到哪一格', desc = '选中的东西会搬到那个格子里，原来格子里的东西不动。' } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (done) return; done = true; closeSheet(); resolve(v); };
@@ -35,7 +35,7 @@ export function pickTargetBox(data, { excludeId = '', title = '搬到哪一格' 
     if (!sections) { resolve(null); return; }
     openSheet({
       title,
-      body: `<p class="sheet-desc">选中的东西会搬到那个格子里，原来格子里的东西不动。</p>${sections}`,
+      body: `<p class="sheet-desc">${esc(desc)}</p>${sections}`,
       onMount(sheet) {
         sheet.querySelectorAll('[data-pick-box]').forEach((btn) => btn.addEventListener('click', () => finish(btn.dataset.pickBox)));
       },

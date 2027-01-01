@@ -13,6 +13,9 @@ import { render as renderBackup } from './views/backup.js';
 import { render as renderCategories } from './views/categories.js';
 import { render as renderShare } from './views/share.js';
 import { render as renderTrash } from './views/trash.js';
+import { render as renderLoans } from './views/loans.js';
+import { render as renderSlim } from './views/slim.js';
+import { closeLightbox } from './lightbox.js';
 import { revokeBlobUrls, dropLayers, toast, openSheet, closeSheet, icon } from './ui.js';
 import { APP_VERSION, APP_BUILD, SW_VERSION } from './util.js';
 
@@ -219,6 +222,8 @@ function resolveView(ctx) {
     if (b === 'categories') return { name: 'categories', mod: { render: renderCategories } };
     if (b === 'share') return { name: 'share', mod: { render: renderShare } };
     if (b === 'trash') return { name: 'trash', mod: { render: renderTrash } };
+    if (b === 'loans') return { name: 'loans', mod: { render: renderLoans } };
+    if (b === 'slim') return { name: 'slim', mod: { render: renderSlim } };
     return { name: 'me', mod: { render: renderMe } };
   }
   return null;
@@ -266,6 +271,7 @@ function errorView() {
 
 async function render({ keepScroll = false } = {}) {
   const seq = ++renderSeq;
+  closeLightbox(); // 全屏看图弹层挂在 #layers 上，路由一变先关掉（它自己的监听也一并解绑）
   dropLayers();
   if (currentCleanup) {
     try { currentCleanup(); } catch (e) { console.error(e); }

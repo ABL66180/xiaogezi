@@ -3,6 +3,7 @@ import { allData, getCategories, saveCategories, saveItem, deleteItem, restoreDe
 import { compressFiles, IMAGE_LIMITS } from '../img.js';
 import { esc, clamp, catStyle, uid, UNITS, boxColor } from '../util.js';
 import { icon, sourceSheet, busy, toast, confirmSheet, promptSheet, shake, openSheet, closeSheet, revokeLater } from '../ui.js';
+import { openLightbox } from '../lightbox.js';
 
 const fmtDay = (ts) => {
   if (!ts) return '';
@@ -507,6 +508,14 @@ export async function render(ctx) {
         if (actEl) { handleAct(actEl.dataset.act); return; }
         const delPhoto = e.target.closest('[data-del-photo]');
         if (delPhoto) { removePhoto(Number(delPhoto.dataset.delPhoto)); return; }
+        // 点特写：打开全屏看图弹层（双指缩放 / 双击放大 / 左右滑切图 / 下滑关闭）
+        const heroImg = e.target.closest('.hero-slide img');
+        if (heroImg) {
+          const slide = heroImg.closest('.hero-slide');
+          const i = Math.max(0, Array.from(pg.querySelectorAll('.hero-slide')).indexOf(slide));
+          openLightbox(st.photos, i, { alt: st.name ? `${st.name} 的特写` : '特写' });
+          return;
+        }
         const catEl = e.target.closest('[data-cat]');
         if (catEl) {
           st.category = catEl.dataset.cat;

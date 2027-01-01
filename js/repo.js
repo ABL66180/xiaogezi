@@ -129,12 +129,131 @@ export async function listTrash() {
   return list.sort((a, b) => (b.at || 0) - (a.at || 0));
 }
 
-export async function restoreTrash(id) {
-  const row = await db.get('trashData', id);
-  if (!row || !row.snap) return false;
-  await putSnap(row.snap);
-  await removeTrash(id);
+/* ---------- 恢复时的父级检查 ----------
+   记录之间靠「物品 → 格子 → 照片 → 储物区」挂在一起。删掉的东西在回收站里放久了，
+   它依赖的父级可能已经被彻底删掉/过期清掉，直接写回就会变成看不见的孤儿。
+   这里逐级检查：库里还在就直接放回；不在库里但回收站里还有能补上的记录，就一起恢复；
+   彻底没了：物品可以换一个格子放回（由调用方选格子传 fallbackBoxId），
+   格子 / 照片没法换归属，只能告诉调用方缺的是哪一级。 */
+function snapHas(snap, key, id) {
+  return !!snap && (snap[key] || []).some((x) => x && x.id === id);
+}
+
+/* 在本条记录和已经决定要一起恢复的父级记录里找一个 id（同一条记录里可能同时带着格子与它的照片） */
+function pickInSnaps(ctx, key, id) {
+  for (const s of [ctx.own].concat(ctx.extra.map((t) => t.snap))) {
+    const hit = ((s && s[key]) || []).find((x) => x && x.id === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function findTrashWith(key, id, skip) {
+  const rows = await db.all('trashData');
+  for (const row of rows) {
+    if (!row || !row.snap || skip.has(row.id)) continue;
+    if ((row.snap[key] || []).some((x) => x && x.id === id)) return row;
+  }
+  return null;
+}
+
+async function areaResolvable(areaId, ctx) {
+  if (!areaId) return false;
+  if (pickInSnaps(ctx, 'areas', areaId) || await db.get('areas', areaId)) return true;
+  const t = await findTrashWith('areas', areaId, ctx.skip);
+  if (!t) return false;
+  ctx.skip.add(t.id);
+  ctx.extra.push(t);
   return true;
+}
+
+async function photoResolvable(photoId, ctx) {
+  if (!photoId) return false;
+  let p = pickInSnaps(ctx, 'photos', photoId) || await db.get('photos', photoId);
+  if (!p) {
+    const t = await findTrashWith('photos', photoId, ctx.skip);
+    if (!t) return false;
+    ctx.skip.add(t.id);
+    ctx.extra.push(t);
+    p = (t.snap.photos || []).find((x) => x && x.id === photoId);
+  }
+  return !!p && await areaResolvable(p.areaId, ctx);
+}
+
+async function boxResolvable(boxId, ctx) {
+  if (!boxId) return false;
+  let b = pickInSnaps(ctx, 'boxes', boxId) || await db.get('boxes', boxId);
+  if (!b) {
+    const t = await findTrashWith('boxes', boxId, ctx.skip);
+    if (!t) return false;
+    ctx.skip.add(t.id);
+    ctx.extra.push(t);
+    b = (t.snap.boxes || []).find((x) => x && x.id === boxId);
+  }
+  return !!b && await photoResolvable(b.photoId, ctx) && await areaResolvable(b.areaId, ctx);
+}
+
+/* 一条回收站记录的名字：先看它「整份删掉」的是什么（储物区 > 照片 > 格子 > 东西），
+   因为照片/格子的快照里还会带上被连带删掉的下一级 */
+function trashKindLabel(snap) {
+  if (snap.areas && snap.areas.length) return `储物区「${snap.areas[0].name || '未命名'}」`;
+  if (snap.photos && snap.photos.length) return `照片「${snap.photos[0].caption || ''}」`;
+  if (snap.boxes && snap.boxes.length) return `格子「${snap.boxes[0].name || '未命名'}」`;
+  if (snap.items && snap.items.length) return snap.items.length > 1 ? `${snap.items.length} 件东西` : `「${snap.items[0].name || ''}」`;
+  return '记录';
+}
+
+/* 恢复一条最近删除。返回：
+   { ok:true, extras:[名称…], moved } —— 恢复成功；extras 是顺带从回收站里一起找回来的父级，moved 是换了格子的物品数
+   { ok:false, reason:'gone' } —— 记录已经不在了
+   { ok:false, reason:'need-box', count } —— 物品原来的格子彻底没了，需要另选一个格子（传 fallbackBoxId 再调一次）
+   { ok:false, reason:'parent-gone', missing:'photo'|'area' } —— 格子/照片的上层被彻底删掉，找不回了 */
+export async function restoreTrash(id, opts = {}) {
+  const row = await db.get('trashData', id);
+  if (!row || !row.snap) return { ok: false, reason: 'gone' };
+  const snap = row.snap;
+  const ctx = { own: snap, skip: new Set([id]), extra: [] };
+
+  const needMove = [];
+  for (const it of snap.items || []) {
+    if (!it) continue;
+    if (!(await boxResolvable(it.boxId, ctx))) needMove.push(it);
+  }
+  const boxesBroken = [];
+  for (const b of snap.boxes || []) {
+    if (b && !(await boxResolvable(b.id, ctx))) boxesBroken.push(b);
+  }
+  const photosBroken = [];
+  for (const p of snap.photos || []) {
+    if (p && !(await photoResolvable(p.id, ctx))) photosBroken.push(p);
+  }
+
+  // 格子 / 照片缺上层（照片或储物区）：没法换归属，只能明确告诉用户找不回
+  if (photosBroken.length) return { ok: false, reason: 'parent-gone', missing: 'area' };
+  if (boxesBroken.length) {
+    const b = boxesBroken[0];
+    const hasPhoto = (await db.get('photos', b.photoId)) || snapHas(snap, 'photos', b.photoId);
+    return { ok: false, reason: 'parent-gone', missing: hasPhoto ? 'area' : 'photo' };
+  }
+
+  const fallback = opts.fallbackBoxId ? await db.get('boxes', opts.fallbackBoxId) : null;
+  let moved = 0;
+  if (needMove.length) {
+    if (!fallback) return { ok: false, reason: 'need-box', count: needMove.length };
+    for (const it of needMove) {
+      it.boxId = fallback.id;
+      it.areaId = fallback.areaId;
+      it.updatedAt = Date.now();
+      moved++;
+    }
+  }
+
+  // 先写回从回收站补到的父级记录，再写回本条；全部写完再把用掉的回收站记录清掉
+  for (const t of ctx.extra) await putSnap(t.snap);
+  await putSnap(snap);
+  await removeTrash(id);
+  for (const t of ctx.extra) await removeTrash(t.id);
+  return { ok: true, extras: ctx.extra.map((t) => t.label || trashKindLabel(t.snap)), moved };
 }
 
 export async function removeTrash(id) {
@@ -420,6 +539,73 @@ export async function setItemsCategory(ids, category) {
   for (const a of touched) await touchArea(a);
   invalidateData();
   return n;
+}
+
+/* ---------- 旧照片瘦身：把重压后的图片写回 ----------
+   只换图片数据、不动 updatedAt（避免整理旧照片把搜索/列表的「最近更新」顺序打乱） */
+export async function updatePhotoImage(photoId, { blob, thumb, width, height }) {
+  const p = await db.get('photos', photoId);
+  if (!p) return false;
+  if (blob) p.blob = blob;
+  if (thumb) p.thumb = thumb;
+  if (width) p.width = width;
+  if (height) p.height = height;
+  await db.put('photos', p);
+  invalidateData();
+  return true;
+}
+
+export async function updateItemPhotoImage(itemId, photoId, { blob, thumb, width, height }) {
+  const it = await db.get('items', itemId);
+  if (!it || !Array.isArray(it.photos)) return false;
+  const ph = it.photos.find((x) => x && x.id === photoId);
+  if (!ph) return false;
+  if (blob) ph.blob = blob;
+  if (thumb) ph.thumb = thumb;
+  if (width) ph.width = width;
+  if (height) ph.height = height;
+  await db.put('items', it);
+  invalidateData();
+  return true;
+}
+
+/* ---------- 借出：总览页的一键归还 / 撤销 ---------- */
+/* 把某件东西最后一条未归还的借出记录标成「已还」；返回 { loanId, who }，没有在借返回 null */
+export async function returnLoan(itemId) {
+  const it = await db.get('items', itemId);
+  if (!it || !Array.isArray(it.loans)) return null;
+  for (let i = it.loans.length - 1; i >= 0; i--) {
+    const l = it.loans[i];
+    if (l && l.who && !l.backAt) {
+      l.backAt = Date.now();
+      it.holder = holderFromLoans(it.loans);
+      await db.put('items', it);
+      invalidateData();
+      return { loanId: l.id || null, who: l.who };
+    }
+  }
+  return null;
+}
+
+/* 撤销「已归还」：把对应借出记录的归还时间清掉 */
+export async function undoReturnLoan(itemId, loanId) {
+  const it = await db.get('items', itemId);
+  if (!it || !Array.isArray(it.loans)) return false;
+  let hit = null;
+  if (loanId) hit = it.loans.find((l) => l && (l.id === loanId));
+  if (!hit) {
+    // 没有 id 的老记录：挑最近一次归还的那条（backAt 最大），而不是数组里靠后的那条
+    let best = 0;
+    for (const l of it.loans) {
+      if (l && l.who && l.backAt && Number(l.backAt) >= best) { best = Number(l.backAt); hit = l; }
+    }
+  }
+  if (!hit) return false;
+  hit.backAt = null;
+  it.holder = holderFromLoans(it.loans);
+  await db.put('items', it);
+  invalidateData();
+  return true;
 }
 
 /* 把快照原样写回数据库（撤销 / 最近删除恢复共用） */

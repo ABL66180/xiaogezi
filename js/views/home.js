@@ -74,19 +74,22 @@ export async function render(ctx) {
     grid = `<div class="area-grid">${cards}${cat ? '' : addCard}</div>`;
   }
 
-  /* 到期 / 补货提醒：有自己的数据时才显示 */
+  /* 到期 / 借出 / 补货提醒：有自己的数据时才显示；默认先列 4 条，多的可以点开看 */
   const alerts = demo ? [] : collectAlerts(data.items);
   let alertsHTML = '';
   if (alerts.length) {
-    const top = alerts.slice(0, 4);
-    alertsHTML = `<div class="alert-panel" id="homeAlerts">
-      <div class="sec-title-row"><h3>该留意</h3><span class="mini-count">${alerts.length} 件</span></div>
-      <div class="alert-list">${top.map((a) => `<a class="alert-row" href="#/item/${a.item.id}">
+    const alertRow = (a) => `<a class="alert-row" href="#/item/${a.item.id}">
         <i class="alert-dot ${a.kind}"></i>
         <b>${esc(a.item.name)}</b>
         <span class="alert-tag ${a.kind}">${esc(a.label)}</span>
-      </a>`).join('')}</div>
-      ${alerts.length > top.length ? `<div class="alert-more">还有 ${alerts.length - top.length} 件也要留意</div>` : ''}
+      </a>`;
+    const top = alerts.slice(0, 4);
+    const rest = alerts.slice(4);
+    alertsHTML = `<div class="alert-panel" id="homeAlerts">
+      <div class="sec-title-row"><h3>该留意</h3><span class="mini-count">${alerts.length} 件</span></div>
+      <div class="alert-list" id="alertList">${top.map(alertRow).join('')}</div>
+      ${rest.length ? `<div class="alert-list alert-rest" id="alertRest" hidden>${rest.map(alertRow).join('')}</div>
+      <button class="alert-more" type="button" data-alert-more data-n="${rest.length}">还有 ${rest.length} 件也要留意 ▾</button>` : ''}
     </div>`;
   }
 
@@ -151,6 +154,14 @@ export async function render(ctx) {
     title: '',
     mount(root) {
       root.querySelectorAll('[data-install]').forEach((b) => b.addEventListener('click', () => ctx.install.open()));
+      const moreBtn = root.querySelector('[data-alert-more]');
+      if (moreBtn) moreBtn.addEventListener('click', () => {
+        const rest = root.querySelector('#alertRest');
+        if (!rest) return;
+        const open = rest.hidden;
+        rest.hidden = !open;
+        moreBtn.textContent = open ? '收起 ▴' : `还有 ${moreBtn.dataset.n} 件也要留意 ▾`;
+      });
     },
   };
 }

@@ -5,7 +5,9 @@ import { makeZip, readZip } from './zip.js';
 import { uid, clamp, stamp, DEFAULT_CATEGORIES } from './util.js';
 
 export const BACKUP_APP = 'xiaogezi';
-export const BACKUP_VERSION = 1;
+/* v2（v1.3 起）：照片行多了 src（示例图引用）与 thumbFile / itemthumbs；老版本应用看到 version 2 > 1
+   会明确提示「来自更新版本，请先更新应用」，而不是导到一半缺照片文件报错。新应用继续兼容读 v1 */
+export const BACKUP_VERSION = 2;
 
 /* 示例照片只以 ./seed/xxx.jpg 引用存在；导入时只认这种站内固定路径，防止被塞入外部链接 */
 const SEED_SRC_RE = /^\.\/seed\/[a-z0-9-]+\.jpg$/;
@@ -274,6 +276,44 @@ export async function restorePreImport() {
   if (!row) throw new Error('没有导入前的保护备份了');
   const n = await importBackup(row.blob, 'overwrite');
   await clearPreImport();
+  return n;
+}
+
+/* ---------------- 整理旧照片前的保护备份 ----------------
+   和「导入前保护备份」是两回事，各存各的 key（meta.preSlim），互不覆盖。
+   整理旧照片前把整份数据存一份，万一整理后不满意可以在「整理旧照片」页一键恢复。 */
+export async function savePreSlim() {
+  try {
+    const data = await allData();
+    if (!data.areas.length) return null;
+    const { blob, counts } = await buildBackup();
+    const info = { at: Date.now(), counts, size: blob.size };
+    await db.put('meta', { key: 'preSlim', value: { ...info, blob } });
+    return info;
+  } catch (e) {
+    console.warn('[backup] 整理前保护备份没做成', e);
+    return null;
+  }
+}
+
+export async function getPreSlim() {
+  try {
+    const row = await getMeta('preSlim', null);
+    if (row && row.blob) return row;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+export async function clearPreSlim() {
+  await setMeta('preSlim', null);
+}
+
+/* 恢复到整理旧照片之前的数据（会覆盖当前数据，并消耗掉这份备份） */
+export async function restorePreSlim() {
+  const row = await getPreSlim();
+  if (!row) throw new Error('没有整理前的保护备份了');
+  const n = await importBackup(row.blob, 'overwrite');
+  await clearPreSlim();
   return n;
 }
 

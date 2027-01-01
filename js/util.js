@@ -2,9 +2,9 @@
 
 /* 版本号：APP_VERSION / APP_BUILD 显示在「关于」里；
    SW_VERSION 必须与 sw.js 里的 VERSION 保持一致，网页靠两者比对提示「有新版本」 */
-export const APP_VERSION = '1.2';
+export const APP_VERSION = '1.3';
 export const APP_BUILD = '2027-01-01';
-export const SW_VERSION = 'xgz-v6';
+export const SW_VERSION = 'xgz-v7';
 
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

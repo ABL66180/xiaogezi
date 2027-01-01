@@ -4,6 +4,7 @@ import { esc, debounce } from '../util.js';
 import { icon, stickerFor, toast, confirmSheet, busy } from '../ui.js';
 import { scoreName, markName } from '../search.js';
 import { bulkBarHTML, pickTargetBox, pickCategory } from '../bulk.js';
+import { loadRecent, pushRecent, clearRecent } from '../recent.js';
 
 export async function render(ctx) {
   const data = await allData();
@@ -33,6 +34,7 @@ export async function render(ctx) {
     selecting: false,
     sel: new Set(),
     total: 0,
+    recent: loadRecent(),
   };
 
   let resultsEl = null;
@@ -127,7 +129,14 @@ export async function render(ctx) {
       </a>`;
     }).join('');
     const rest = list.length - visible.length;
-    return `${head}<div class="result-list">${cards}</div>${rest > 0
+    // 没有输入、没有筛选时，把「最近搜过」放在结果上方（一旦开始输入或筛选就隐藏，不打扰看结果）
+    const recentHTML = (!q && !state.cat && !state.tag && !state.selecting && state.recent.length)
+      ? `<div class="recent-box" id="recentBox">
+          <div class="recent-head"><b>最近搜过</b><button class="mini-link" type="button" data-recent-clear>清空</button></div>
+          <div class="recent-chips">${state.recent.map((w) => `<button class="chip" type="button" data-recent="${esc(w)}">${esc(w)}</button>`).join('')}</div>
+        </div>`
+      : '';
+    return `${head}${recentHTML}<div class="result-list">${cards}</div>${rest > 0
       ? `<button class="dashed-add more-btn" type="button" data-more>还有 ${rest} 件，点这里显示</button>` : ''}`;
   }
 
@@ -278,7 +287,12 @@ export async function render(ctx) {
       };
       inputEl.addEventListener('input', onInput);
       inputEl.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); inputEl.blur(); }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          // 按回车＝确定要搜这个词，记进「最近搜过」
+          if (state.q.trim()) state.recent = pushRecent(state.q);
+          inputEl.blur();
+        }
       });
       if (clearEl) clearEl.addEventListener('click', () => {
         inputEl.value = ''; state.q = ''; state.sel.clear(); clearEl.hidden = true; inputEl.focus(); updateResults(); syncHash();
@@ -300,6 +314,24 @@ export async function render(ctx) {
 
       resultsEl.addEventListener('click', (e) => {
         const t = e.target;
+        const recentChip = t.closest('[data-recent]');
+        if (recentChip) {
+          const w = recentChip.dataset.recent || '';
+          inputEl.value = w;
+          state.q = w;
+          state.sel.clear();
+          if (clearEl) clearEl.hidden = !w;
+          state.recent = pushRecent(w);
+          updateResults();
+          writeHash();
+          try { inputEl.focus(); const n = w.length; inputEl.setSelectionRange(n, n); } catch (err) { /* ignore */ }
+          return;
+        }
+        if (t.closest('[data-recent-clear]')) {
+          state.recent = clearRecent();
+          updateResults(false);
+          return;
+        }
         if (t.closest('[data-bulk-toggle]')) {
           if (state.selecting) exitSelect();
           else { state.selecting = true; state.sel.clear(); updateResults(false); }
@@ -341,6 +373,12 @@ export async function render(ctx) {
         try { inputEl.focus({ preventScroll: true }); const n = inputEl.value.length; inputEl.setSelectionRange(n, n); } catch (e) { /* ignore */ }
       });
     },
-    cleanup() { alive = false; },
+    cleanup() {
+      // 带着非空搜索词离开搜索页（点结果跳转、点取消、返回）也记进「最近搜过」
+      if (alive && state.q.trim()) {
+        try { state.recent = pushRecent(state.q); } catch (e) { /* ignore */ }
+      }
+      alive = false;
+    },
   };
 }

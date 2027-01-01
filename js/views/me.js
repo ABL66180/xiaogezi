@@ -1,11 +1,15 @@
 // 我的：数据概览 + 备份恢复 / 分类管理 / 分享接收 / 关于与更新 / 装到桌面 / 清空
-import { stats, clearAllData } from '../repo.js';
+import { stats, clearAllData, allData } from '../repo.js';
 import { getMeta } from '../db.js';
+import { openLoanOf, loanDays } from '../remind.js';
+import { slimCandidates, estimateSlim } from '../slim.js';
+import { clearRecent } from '../recent.js';
 import { fmtBytes, esc, stamp, APP_VERSION, APP_BUILD } from '../util.js';
 import { icon, tabbar, toast, confirmSheet, openSheet, closeSheet } from '../ui.js';
 
 export async function render(ctx) {
   const s = await stats();
+  const data = await allData(); // 命中读缓存，几乎不花时间；借出与旧照片入口都从这里算
   const inst = ctx.install.state();
   const installed = inst.installed;
   const native = !!inst.native;
@@ -14,6 +18,33 @@ export async function render(ctx) {
   const backupSub = lastBackup
     ? (backupDays <= 0 ? '上次备份：今天' : `上次备份：${backupDays} 天前`) + ' · 导出 / 导入整份数据'
     : '还没备份过 · 换手机前建议导出一份';
+
+  /* 借出去还没归还的：有才在列表里出现入口 */
+  const outLoans = [];
+  for (const it of data.items) {
+    const open = openLoanOf(it);
+    if (open) outLoans.push({ name: it.name, who: String(open.who || ''), days: loanDays(open) });
+  }
+  let loanSub = '';
+  if (outLoans.length) {
+    const m = new Map();
+    for (const l of outLoans) m.set(l.who, (m.get(l.who) || 0) + 1);
+    const arr = Array.from(m.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh'));
+    loanSub = arr.slice(0, 2).map(([w, c]) => `${w} ${c} 件`).join(' · ') + (arr.length > 2 ? ` 等 ${arr.length} 人` : '')
+      + ` · 最久 ${outLoans.reduce((mx, l) => Math.max(mx, l.days), 0)} 天`;
+  }
+
+  /* 可整理的旧照片（长边超过当前规格）：有才出现入口 */
+  const slimCands = slimCandidates(data);
+  const slimEst = estimateSlim(slimCands);
+
+  const preImportRow = await getMeta('preImport', null);
+  const preSlimRow = await getMeta('preSlim', null);
+  const wipeExtras = [];
+  if (s.trashCount) wipeExtras.push(`最近删除里的 ${s.trashCount} 条`);
+  if (preImportRow && preImportRow.blob) wipeExtras.push('导入前的保护备份');
+  if (preSlimRow && preSlimRow.blob) wipeExtras.push('整理照片前的保护备份');
+  const wipeTail = wipeExtras.length ? `；${wipeExtras.join('、')}也会一起清掉` : '';
 
   async function openAbout() {
     const persisted = await getMeta('persisted', null);
@@ -110,6 +141,16 @@ export async function render(ctx) {
         <span class="me-row-main"><b>最近删除${s.trashCount ? `（${s.trashCount}）` : ''}</b><small>${s.trashCount ? `误删的东西保留 7 天，点这里找回 · 约 ${fmtBytes(s.trashBytes)}` : '误删的东西会在这里保留 7 天，可以随时找回'}</small></span>
         ${icon('chev', 'chev')}
       </a>
+      ${outLoans.length ? `<a class="me-row" href="#/me/loans">
+        <span class="sticker" style="background:var(--lilac-soft);transform:rotate(-2deg)">${icon('user', '')}</span>
+        <span class="me-row-main"><b>借出的东西（${outLoans.length}）</b><small>${esc(loanSub)}</small></span>
+        ${icon('chev', 'chev')}
+      </a>` : ''}
+      ${slimCands.length ? `<a class="me-row" href="#/me/slim">
+        <span class="sticker" style="background:var(--mint-soft);transform:rotate(2deg)">${icon('image', '')}</span>
+        <span class="me-row-main"><b>整理旧照片（${slimCands.length}）</b><small>长边超过规格的旧照片可以压一压，约省 ${fmtBytes(slimEst.save)}</small></span>
+        ${icon('chev', 'chev')}
+      </a>` : ''}
       <a class="me-row" href="#/me/categories">
         <span class="sticker" style="background:var(--mint-soft);transform:rotate(2deg)">${icon('tag', '')}</span>
         <span class="me-row-main"><b>分类管理</b><small>增删改分类，加东西时同步生效</small></span>
@@ -152,17 +193,22 @@ export async function render(ctx) {
       root.querySelector('[data-clear]').addEventListener('click', async () => {
         const first = await confirmSheet({
           title: '清空所有数据？',
-          message: s.areas ? `这台手机上的 ${s.areas} 个储物区、${s.photos} 张照片、${s.boxes} 个格子、${s.items} 件东西都会删掉，不能撤销。` : '现在本来就没有数据，清空只是恢复默认设置。',
+          message: s.areas
+            ? `这台手机上的 ${s.areas} 个储物区、${s.photos} 张照片、${s.boxes} 个格子、${s.items} 件东西都会删掉${wipeTail}，不能撤销。`
+            : (wipeExtras.length ? `现在没有储物区，但${wipeExtras.join('、')}会一起清掉。` : '现在本来就没有数据，清空只是恢复默认设置。'),
           okText: '继续', cancelText: '先不清', danger: true,
         });
         if (!first) return;
         const second = await confirmSheet({
           title: '真的确定吗？',
-          message: s.areas ? '清空后没法恢复。如果还想留着，建议先去「备份与恢复」导出一份。' : '清空后就回到刚装好时的样子。',
+          message: s.areas
+            ? `清空后没法恢复${wipeTail}。如果还想留着，建议先去「备份与恢复」导出一份。`
+            : (wipeExtras.length ? '清空后找不回来。' : '清空后就回到刚装好时的样子。'),
           okText: '确定清空，不后悔', cancelText: '再想想', danger: true,
         });
         if (!second) return;
         await clearAllData();
+        try { clearRecent(); } catch (e) { /* ignore */ }
         ctx.go('#/me', { replace: true });
         toast('清空啦，可以从头开始记录自己的东西了', 'ok');
       });

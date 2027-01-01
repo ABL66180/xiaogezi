@@ -1,5 +1,6 @@
 // 最近删除：删掉的储物区 / 格子 / 东西保留 7 天（最多 30 条），可以恢复，也可以彻底删掉
-import { listTrash, restoreTrash, removeTrash, clearTrash, purgeTrash, TRASH_DAYS } from '../repo.js';
+import { listTrash, restoreTrash, removeTrash, clearTrash, purgeTrash, allData, TRASH_DAYS } from '../repo.js';
+import { pickTargetBox } from '../bulk.js';
 import { esc, stamp, fmtBytes } from '../util.js';
 import { icon, toast, confirmSheet, busy } from '../ui.js';
 
@@ -67,17 +68,51 @@ export async function render(ctx) {
         if (rs) {
           if (rs.disabled) return;
           rs.disabled = true;
-          const done = busy('正在恢复…');
-          try {
-            const ok = await restoreTrash(rs.dataset.restore);
-            done();
-            if (!ok) { toast('这条记录已经不在了'); ctx.refresh(); return; }
+          const tid = rs.dataset.restore;
+          const recovered = (r, targetName) => {
             ctx.refresh();
-            toast('找回来了，回原来的位置看看', 'ok');
+            if (r.extras && r.extras.length) toast(`找回来了，连同${r.extras.join('、')}一起`, 'ok', { duration: 3200 });
+            else if (r.moved && targetName) toast(`找回来了，放进「${targetName}」了`, 'ok', { duration: 3000 });
+            else toast('找回来了，回原来的位置看看', 'ok');
+          };
+          try {
+            let done = busy('正在恢复…');
+            let r;
+            try { r = await restoreTrash(tid); } finally { done(); }
+            if (r && r.ok) { recovered(r); return; }
+            if (!r || r.reason === 'gone') { toast('这条记录已经不在了'); ctx.refresh(); return; }
+            if (r.reason === 'parent-gone') {
+              toast(r.missing === 'photo' ? '原来的照片已经被彻底删掉了，这条找不回来了' : '原来的储物区已经彻底删掉了，这条找不回来了', '', { duration: 3200 });
+              rs.disabled = false;
+              return;
+            }
+            if (r.reason === 'need-box') {
+              // 原来的格子彻底没了：让用户选一个现有的格子把东西放回去
+              const data = await allData();
+              if (!data.boxes.length) {
+                toast('现在一个格子都没有，先去储物区画个格子再来找回', '', { duration: 3200 });
+                rs.disabled = false;
+                return;
+              }
+              const targetId = await pickTargetBox(data, {
+                title: `把 ${r.count} 件东西放回哪一格`,
+                desc: '原来的格子已经被彻底删掉了，选一个格子把找回来的东西放进去。',
+              });
+              if (!targetId) { rs.disabled = false; return; }
+              const target = data.boxes.find((b) => b.id === targetId);
+              done = busy('正在恢复…');
+              try { r = await restoreTrash(tid, { fallbackBoxId: targetId }); } finally { done(); }
+              if (r && r.ok) { recovered(r, target ? target.name : ''); return; }
+              toast('没恢复成，再试一次');
+              ctx.refresh();
+              return;
+            }
+            toast('没恢复成，再试一次');
+            rs.disabled = false;
           } catch (err) {
-            done();
             console.error(err);
             toast('没恢复成，再试一次');
+            rs.disabled = false;
           }
           return;
         }
