@@ -31,6 +31,7 @@ export async function render(ctx) {
         <div class="about-rows">
           <div><span>数据保护</span><b>${esc(storeText)}</b></div>
           <div><span>上次备份</span><b>${esc(backupText)}</b></div>
+          <div><span>存储占用</span><b>照片 ${s.photos} 张 · 约 ${fmtBytes(s.bytes)}${s.trashCount ? `（最近删除另有 ${fmtBytes(s.trashBytes)}）` : ''}</b></div>
           <div><span>数据位置</span><b>只存在这台手机里，不上传云端</b></div>
         </div>
         ${native
@@ -102,6 +103,11 @@ export async function render(ctx) {
       <a class="me-row" href="#/me/backup">
         <span class="sticker" style="background:var(--yellow-soft);transform:rotate(-2deg)">${icon('download', '')}</span>
         <span class="me-row-main"><b>备份与恢复</b><small>${esc(backupSub)}</small></span>
+        ${icon('chev', 'chev')}
+      </a>
+      <a class="me-row" href="#/me/trash">
+        <span class="sticker" style="background:var(--pink-soft);transform:rotate(2deg)">${icon('trash', '')}</span>
+        <span class="me-row-main"><b>最近删除${s.trashCount ? `（${s.trashCount}）` : ''}</b><small>${s.trashCount ? `误删的东西保留 7 天，点这里找回 · 约 ${fmtBytes(s.trashBytes)}` : '误删的东西会在这里保留 7 天，可以随时找回'}</small></span>
         ${icon('chev', 'chev')}
       </a>
       <a class="me-row" href="#/me/categories">

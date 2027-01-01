@@ -1,24 +1,29 @@
 // 备份 / 分享包：打包成 zip、解析导入
 import { db, setMeta, getMeta } from './db.js';
-import { allData, getCategories, saveCategories, clearAllData } from './repo.js';
+import { allData, getCategories, saveCategories, clearAllData, invalidateData } from './repo.js';
 import { makeZip, readZip } from './zip.js';
 import { uid, clamp, stamp, DEFAULT_CATEGORIES } from './util.js';
 
 export const BACKUP_APP = 'xiaogezi';
 export const BACKUP_VERSION = 1;
 
+/* 示例照片只以 ./seed/xxx.jpg 引用存在；导入时只认这种站内固定路径，防止被塞入外部链接 */
+const SEED_SRC_RE = /^\.\/seed\/[a-z0-9-]+\.jpg$/;
+const MAX_DATA_JSON = 64 * 1024 * 1024;
+
 function safeFilePart(s) {
   return String(s || '').replace(/[\\/:*?"<>|\s]+/g, '');
 }
 
-/* 生成备份 / 分享 zip。areaIds 为 null 表示导出全部 */
+/* 生成备份 / 分享 zip。areaIds 为 null 表示导出全部
+   示例照片（photo.src）只导出引用不导出图片；每张照片的缩略图（thumb）一并导出 */
 export async function buildBackup({ areaIds = null } = {}) {
   const data = await allData();
   const categories = await getCategories();
   const areas = areaIds ? data.areas.filter((a) => areaIds.includes(a.id)) : data.areas;
   const areaSet = new Set(areas.map((a) => a.id));
   const photos = data.photos.filter((p) => areaSet.has(p.areaId));
-  const boxes = data.boxes.filter((b) => areaSet.has(b.areaId));
+  const boxes = data.boxes.filter((b) => b.areaId && areaSet.has(b.areaId));
   const itemRows = data.items.filter((i) => areaSet.has(i.areaId));
 
   const files = [];
@@ -31,9 +36,21 @@ export async function buildBackup({ areaIds = null } = {}) {
     json.areas.push({ id: a.id, name: a.name, sort: a.sort || 0, createdAt: a.createdAt, updatedAt: a.updatedAt });
   }
   for (const p of photos) {
+    const row = { id: p.id, areaId: p.areaId, caption: p.caption, sort: p.sort || 0, width: p.width, height: p.height, createdAt: p.createdAt };
+    if (p.src && !p.blob) {
+      row.src = p.src; // 示例照片：只记引用
+      json.photos.push(row);
+      continue;
+    }
+    if (!p.blob) continue;
     const file = `photos/${p.id}.jpg`;
     files.push({ name: file, data: p.blob });
-    json.photos.push({ id: p.id, areaId: p.areaId, caption: p.caption, sort: p.sort || 0, width: p.width, height: p.height, createdAt: p.createdAt, file });
+    row.file = file;
+    if (p.thumb) {
+      row.thumbFile = `thumbs/${p.id}.jpg`;
+      files.push({ name: row.thumbFile, data: p.thumb });
+    }
+    json.photos.push(row);
   }
   for (const b of boxes) {
     json.boxes.push({ id: b.id, areaId: b.areaId, photoId: b.photoId, name: b.name, color: b.color, x: b.x, y: b.y, w: b.w, h: b.h, sort: b.sort || 0, createdAt: b.createdAt });
@@ -44,7 +61,12 @@ export async function buildBackup({ areaIds = null } = {}) {
       if (!ph || !ph.blob) return;
       const file = `itemphotos/${ph.id || `${it.id}_${idx}`}.jpg`;
       files.push({ name: file, data: ph.blob });
-      ip.push({ id: ph.id || uid('ip'), file, width: ph.width || 0, height: ph.height || 0 });
+      const row = { id: ph.id || uid('ip'), file, width: ph.width || 0, height: ph.height || 0 };
+      if (ph.thumb) {
+        row.thumbFile = `itemthumbs/${ph.id || `${it.id}_${idx}`}.jpg`;
+        files.push({ name: row.thumbFile, data: ph.thumb });
+      }
+      ip.push(row);
     });
     json.items.push({
       id: it.id, areaId: it.areaId, boxId: it.boxId, name: it.name, category: it.category,
@@ -69,15 +91,19 @@ export async function inspectBackup(file) {
   const map = new Map(entries.map((e) => [e.name, e]));
   const dataEntry = map.get('data.json') || map.get('./data.json');
   if (!dataEntry) throw new Error('这个文件里没有数据清单，可能不是小格子的备份');
+  if (dataEntry.blob.size > MAX_DATA_JSON) throw new Error('备份里的数据清单太大了，无法处理');
   let json;
   try {
-    json = JSON.parse(new TextDecoder().decode(dataEntry.bytes));
+    json = JSON.parse(await dataEntry.blob.text());
   } catch (e) {
     throw new Error('备份里的数据清单损坏了');
   }
   if (!json || json.app !== BACKUP_APP) throw new Error('这不是小格子的备份文件');
   if ((json.version || 0) > BACKUP_VERSION) throw new Error('这个备份来自更新版本的小格子，请先更新应用');
   if (!Array.isArray(json.areas)) throw new Error('备份内容不完整');
+  if (Number(json.areas.length) > 5000 || Number((json.items || []).length) > 200000 || Number((json.photos || []).length) > 100000) {
+    throw new Error('备份内容异常，没法导入');
+  }
   return { json, files: map };
 }
 
@@ -92,9 +118,12 @@ export async function importBackup(file, mode = 'merge') {
   const existingIds = new Set(existing.map((a) => a.id));
   const beforeCats = mode === 'overwrite' ? [] : await getCategories();
 
+  /* zip 里的照片是原文件的按需切片，不整包读进内存；切片转成 image/jpeg 后原样入库 */
   const blobOf = (name) => {
-    const e = name ? files.get(name) : null;
-    return e && e.bytes && e.bytes.length ? new Blob([e.bytes], { type: 'image/jpeg' }) : null;
+    if (!name) return null;
+    const e = files.get(String(name));
+    if (!e || !e.blob || !e.size) return null;
+    return e.blob.slice(0, e.size, 'image/jpeg');
   };
 
   const areaMap = new Map();
@@ -116,14 +145,25 @@ export async function importBackup(file, mode = 'merge') {
   for (const p of json.photos || []) {
     const aid = areaMap.get(p.areaId);
     if (!aid) continue;
+    const base = {
+      caption: String(p.caption || '照片').slice(0, 24), sort: p.sort || 0,
+      createdAt: p.createdAt || now, width: +p.width || 720, height: +p.height || 540,
+    };
     const blob = blobOf(p.file);
-    if (!blob) continue;
-    const pid = uid('p');
-    photoMap.set(p.id, pid);
-    photos.push({
-      id: pid, areaId: aid, caption: String(p.caption || '照片').slice(0, 24), sort: p.sort || 0,
-      createdAt: p.createdAt || now, blob, width: +p.width || 1200, height: +p.height || 900,
-    });
+    if (blob) {
+      const thumb = blobOf(p.thumbFile);
+      const pid = uid('p');
+      photoMap.set(p.id, pid);
+      photos.push({ id: pid, areaId: aid, ...base, blob, thumb });
+      continue;
+    }
+    // 示例照片：只接受站内固定的 ./seed/xxx.jpg 引用
+    const src = String(p.src || '');
+    if (!p.file && SEED_SRC_RE.test(src)) {
+      const pid = uid('p');
+      photoMap.set(p.id, pid);
+      photos.push({ id: pid, areaId: aid, ...base, blob: null, thumb: null, src });
+    }
   }
 
   const boxMap = new Map();
@@ -152,7 +192,7 @@ export async function importBackup(file, mode = 'merge') {
     const ip = [];
     for (const ph of it.photos || []) {
       const blob = blobOf(ph.file);
-      if (blob) ip.push({ id: uid('ip'), blob, width: +ph.width || 0, height: +ph.height || 0 });
+      if (blob) ip.push({ id: uid('ip'), blob, thumb: blobOf(ph.thumbFile), width: +ph.width || 0, height: +ph.height || 0 });
     }
     const qtyN = Number(it.qty);
     const lowN = it.low == null || it.low === '' ? null : Number(it.low);
@@ -180,17 +220,61 @@ export async function importBackup(file, mode = 'merge') {
     });
   }
 
-  if (mode === 'overwrite') await clearAllData();
+  if (mode === 'overwrite') {
+    // 覆盖导入前刚存进 meta.preImport 的「导入前保护备份」不能被 clearAll 一起清掉
+    const preRow = await db.get('meta', 'preImport');
+    await clearAllData();
+    if (preRow && preRow.value) await db.put('meta', { key: 'preImport', value: preRow.value });
+  }
   await db.putMany('areas', areas);
   await db.putMany('photos', photos);
   await db.putMany('boxes', boxes);
   await db.putMany('items', items);
 
-  const merged = Array.from(new Set([...beforeCats, ...(Array.isArray(json.categories) ? json.categories.map(String) : [])]));
+  const merged = Array.from(new Set([...beforeCats, ...(Array.isArray(json.categories) ? json.categories.slice(0, 200).map((c) => String(c).slice(0, 24)) : [])]));
   await saveCategories(merged.length ? merged : DEFAULT_CATEGORIES.slice());
   await setMeta('seeded', true);
   if (mode === 'overwrite') await setMeta('demo', false);
+  invalidateData();
   return { areas: areas.length, photos: photos.length, boxes: boxes.length, items: items.length };
+}
+
+/* ---------------- 导入前自动保护 ----------------
+   覆盖导入会清掉现有数据，导入前先把当前数据整份存进 meta.preImport（Blob 直接放 IndexedDB），
+   万一导错了可以在「我的 → 备份与恢复」里一键恢复到导入前。只保留最近一次。 */
+export async function savePreImport() {
+  try {
+    const data = await allData();
+    if (!data.areas.length) return null;
+    const { blob, counts } = await buildBackup();
+    const info = { at: Date.now(), counts, size: blob.size };
+    await db.put('meta', { key: 'preImport', value: { ...info, blob } });
+    return info;
+  } catch (e) {
+    console.warn('[backup] 导入前保护备份没做成', e);
+    return null;
+  }
+}
+
+export async function getPreImport() {
+  try {
+    const row = await getMeta('preImport', null);
+    if (row && row.blob) return row;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+export async function clearPreImport() {
+  await setMeta('preImport', null);
+}
+
+/* 恢复到导入前的数据（会覆盖当前数据） */
+export async function restorePreImport() {
+  const row = await getPreImport();
+  if (!row) throw new Error('没有导入前的保护备份了');
+  const n = await importBackup(row.blob, 'overwrite');
+  await clearPreImport();
+  return n;
 }
 
 /* 触发浏览器下载 */

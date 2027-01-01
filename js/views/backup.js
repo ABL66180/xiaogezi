@@ -1,9 +1,12 @@
 // 备份与恢复：导出整份备份、导入备份 / 接收别人的分享包
 import { allData } from '../repo.js';
 import { getMeta, setMeta } from '../db.js';
-import { buildBackup, inspectBackup, importBackup, downloadBlob, shareBlob, pickZipFile } from '../backup.js';
-import { stamp } from '../util.js';
-import { icon, busy, toast, openSheet, closeSheet } from '../ui.js';
+import {
+  buildBackup, inspectBackup, importBackup, downloadBlob, shareBlob, pickZipFile,
+  getPreImport, clearPreImport, restorePreImport, savePreImport,
+} from '../backup.js';
+import { stamp, fmtBytes, esc } from '../util.js';
+import { icon, busy, toast, openSheet, closeSheet, confirmSheet } from '../ui.js';
 
 function chooseImportMode({ nA, nP, nB, nI, existing }) {
   return new Promise((resolve) => {
@@ -13,9 +16,10 @@ function chooseImportMode({ nA, nP, nB, nI, existing }) {
       title: '导入这个文件',
       body: `<p class="sheet-desc">里面有 <b>${nA}</b> 个储物区、<b>${nP}</b> 张照片、<b>${nB}</b> 个格子、<b>${nI}</b> 件东西。</p>
         <p class="sheet-desc">${existing ? `这台手机里已经有 ${existing} 个储物区了，选一种导入方式：` : '这台手机里还没有储物区，直接导进来就行。'}</p>
+        ${existing ? '<p class="sheet-desc">选「覆盖」时会先把当前数据自动备份一份，导错了还能一键恢复。</p>' : ''}
         <div class="sheet-actions stack">
           <button class="btn yellow" type="button" data-m="merge">${existing ? '合并进来（保留现有的，新增一份）' : '导入'}</button>
-          ${existing ? `<button class="btn danger" type="button" data-m="overwrite">覆盖：先清空这台手机上的数据，再导入</button>` : ''}
+          ${existing ? '<button class="btn danger" type="button" data-m="overwrite">覆盖：先清空这台手机上的数据，再导入</button>' : ''}
           <button class="btn ghost" type="button" data-m="cancel">取消</button>
         </div>`,
       onMount(sheet) {
@@ -51,12 +55,20 @@ export async function render(ctx) {
       existing,
     });
     if (!mode) return;
-    const done = busy(mode === 'overwrite' ? '正在清空并导入…' : '正在导入…');
+    const done = busy(mode === 'overwrite' ? '正在备份当前数据并导入…' : '正在导入…');
     try {
+      // 覆盖导入会清掉现有数据：动它之前先把当前数据整份存进「导入前保护备份」
+      let pre = null;
+      if (mode === 'overwrite' && existing > 0) pre = await savePreImport();
       const n = await importBackup(file, mode);
       done();
       if (mode === 'overwrite') { ctx.go('#/me', { replace: true }); } else { ctx.refresh(); }
-      toast(`导入完成：${n.areas} 个储物区 · ${n.boxes} 个格子 · ${n.items} 件东西`, 'ok');
+      const msg = mode === 'overwrite' && existing > 0
+        ? (pre
+          ? `导入完成：${n.areas} 个储物区；导入前的数据已自动备份，可在「备份与恢复」里一键恢复`
+          : `导入完成：${n.areas} 个储物区（导入前的保护备份没做成，可能空间不足）`)
+        : `导入完成：${n.areas} 个储物区 · ${n.boxes} 个格子 · ${n.items} 件东西`;
+      toast(msg, 'ok', { duration: 3600 });
     } catch (e) {
       done();
       console.error(e);
@@ -67,6 +79,7 @@ export async function render(ctx) {
   const last = await getMeta('lastBackup', null);
   const lastText = last ? `上次备份：${stamp(new Date(last)).full}` : '还没备份过';
   const native = window.__xgNative === true;
+  const pre = await getPreImport();
 
   const html = `
   <section class="page s-backup">
@@ -92,6 +105,17 @@ export async function render(ctx) {
       <p>选一个之前导出的备份文件（.zip）或者朋友发来的分享包，把里面的储物柜导进来。</p>
       <button class="btn yellow block" type="button" data-act="import">${icon('import', '')}选备份文件导入</button>
     </div>
+
+    ${pre ? `<div class="panel preimport-panel" id="preImportPanel">
+      <h3>${icon('sparkle', '')}导入前的保护备份</h3>
+      <p>上次「覆盖导入」之前，自动把当时手机里的数据存了一份：${pre.counts.areas} 个储物区 · ${pre.counts.items} 件东西 · ${fmtBytes(pre.size)}。</p>
+      <p style="color:var(--ink)">存于 ${esc(stamp(new Date(pre.at)).full)} · 恢复后会覆盖现在的数据，这份备份也会用掉</p>
+      <div class="sheet-btns" style="margin-top:10px">
+        <button class="btn coral" type="button" data-act="restore-pre">${icon('import', '')}恢复成导入前的数据</button>
+        <button class="btn ghost" type="button" data-act="drop-pre">删掉这份备份</button>
+      </div>
+      <p class="native-note">它也算在手机存储占用里，确认不需要了可以删掉。</p>
+    </div>` : ''}
 
     <div class="panel" style="background:var(--blue-soft)">
       <h3>${icon('sparkle', '')}小说明</h3>
@@ -136,6 +160,36 @@ export async function render(ctx) {
       root.querySelector('[data-act="export"]').addEventListener('click', () => doExport(false));
       root.querySelector('[data-act="share-export"]').addEventListener('click', () => doExport(true));
       root.querySelector('[data-act="import"]').addEventListener('click', runImport);
+      const restorePre = root.querySelector('[data-act="restore-pre"]');
+      if (restorePre) restorePre.addEventListener('click', async () => {
+        const yes = await confirmSheet({
+          title: '恢复成导入前的数据？',
+          message: '现在手机里的储物区、照片和东西会被这份备份替换掉，恢复后这份保护备份也会用掉。',
+          okText: '恢复', danger: true,
+        });
+        if (!yes) return;
+        const done = busy('正在恢复…');
+        try {
+          const n = await restorePreImport();
+          done();
+          ctx.refresh();
+          toast(`已恢复成导入前的数据：${n.areas} 个储物区 · ${n.items} 件东西`, 'ok', { duration: 3000 });
+        } catch (e) {
+          done();
+          console.error(e);
+          toast('恢复失败：' + (e && e.message ? e.message : '再试一次'));
+        }
+      });
+      const dropPre = root.querySelector('[data-act="drop-pre"]');
+      if (dropPre) dropPre.addEventListener('click', async () => {
+        const yes = await confirmSheet({
+          title: '删掉这份保护备份？',
+          message: '删掉后就没法再恢复到导入前的样子了；现在手机里的数据不受影响。',
+          okText: '删掉', danger: true,
+        });
+        if (!yes) return;
+        try { await clearPreImport(); ctx.refresh(); toast('已删掉这份保护备份', 'ok'); } catch (e) { console.error(e); toast('没删成，再试一次'); }
+      });
       if (ctx.query.get('receive') === '1') {
         try { history.replaceState(history.state || { xg: 1 }, '', '#/me/backup'); } catch (e) { /* ignore */ }
         setTimeout(() => { runImport(); }, 80);

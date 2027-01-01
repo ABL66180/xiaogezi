@@ -1,7 +1,7 @@
 // IndexedDB 封装（原生，无依赖）
 const DB_NAME = 'xiaogezi';
-const DB_VER = 1;
-const STORES = ['areas', 'photos', 'boxes', 'items', 'meta'];
+const DB_VER = 2; // v2：新增「最近删除」两个存储（trash 列表信息 / trashData 快照）
+const STORES = ['areas', 'photos', 'boxes', 'items', 'meta', 'trash', 'trashData'];
 
 let dbPromise = null;
 
@@ -28,6 +28,9 @@ export function openDB() {
         s.createIndex('areaId', 'areaId', { unique: false });
       }
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
+      // 最近删除：trash 只存列表信息（轻量，列表页直接读），trashData 存被删的快照（含照片）
+      if (!db.objectStoreNames.contains('trash')) db.createObjectStore('trash', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('trashData')) db.createObjectStore('trashData', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('打开本地数据库失败'));

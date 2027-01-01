@@ -6,6 +6,10 @@ for (const seg of PINYIN_TABLE.split('|')) {
   if (seg.length > 1) PY.set(seg[0], seg.slice(1));
 }
 
+/* 名称检索索引按名字缓存：每敲一个字都要把全部东西重新算一遍拼音，缓存后只算一次 */
+const IDX_CACHE = new Map();
+const IDX_MAX = 5000;
+
 function buildIndex(name) {
   const chars = Array.from(String(name || ''));
   const lowArr = [];
@@ -59,6 +63,16 @@ function mapPy(spans, key, pos, len, isIni) {
   return [s, e];
 }
 
+function indexOf(name) {
+  let idx = IDX_CACHE.get(name);
+  if (!idx) {
+    if (IDX_CACHE.size >= IDX_MAX) IDX_CACHE.clear();
+    idx = buildIndex(name);
+    IDX_CACHE.set(name, idx);
+  }
+  return idx;
+}
+
 /*
  * 返回 null（不匹配）或 { score, hi: [[s,e], ...] }（hi 是命中的字符下标区间）
  */
@@ -66,7 +80,7 @@ export function scoreName(name, rawQuery) {
   const q = String(rawQuery || '').trim().toLowerCase();
   if (!q) return null;
   const nameStr = String(name || '');
-  const idx = buildIndex(nameStr);
+  const idx = indexOf(nameStr);
   let best = null;
   const consider = (score, hi) => {
     if (score == null) return;

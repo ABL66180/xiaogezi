@@ -1,7 +1,7 @@
 // 入口：路由、首屏启动、安装引导、Service Worker
 import { openDB } from './db.js';
 import { seedIfNeeded } from './seed.js';
-import { requestPersistence } from './repo.js';
+import { requestPersistence, purgeTrash } from './repo.js';
 import { render as renderHome } from './views/home.js';
 import { render as renderSearch } from './views/search.js';
 import { render as renderNewArea } from './views/new-area.js';
@@ -12,6 +12,7 @@ import { render as renderMe } from './views/me.js';
 import { render as renderBackup } from './views/backup.js';
 import { render as renderCategories } from './views/categories.js';
 import { render as renderShare } from './views/share.js';
+import { render as renderTrash } from './views/trash.js';
 import { revokeBlobUrls, dropLayers, toast, openSheet, closeSheet, icon } from './ui.js';
 import { APP_VERSION, APP_BUILD, SW_VERSION } from './util.js';
 
@@ -217,6 +218,7 @@ function resolveView(ctx) {
     if (b === 'backup') return { name: 'backup', mod: { render: renderBackup } };
     if (b === 'categories') return { name: 'categories', mod: { render: renderCategories } };
     if (b === 'share') return { name: 'share', mod: { render: renderShare } };
+    if (b === 'trash') return { name: 'trash', mod: { render: renderTrash } };
     return { name: 'me', mod: { render: renderMe } };
   }
   return null;
@@ -341,6 +343,7 @@ async function boot() {
   try {
     await openDB();
     await seedIfNeeded();
+    purgeTrash().catch(() => {}); // 顺手清掉超过 7 天 / 超量的「最近删除」
   } catch (e) {
     console.error('[boot]', e);
     app.innerHTML = `<section class="page">

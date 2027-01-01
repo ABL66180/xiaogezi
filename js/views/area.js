@@ -29,6 +29,13 @@ export async function render(ctx) {
     if (!x) { x = URL.createObjectURL(blob); urlCache.set(blob, x); }
     return x;
   };
+  /* 照片取图：示例照片直接用 ./seed/…（不占数据库）；列表小图优先缩略图，主图/画框用原图 */
+  const imgOf = (photo, full = false) => {
+    if (!photo) return '';
+    if (photo.src) return String(photo.src);
+    const blob = full ? (photo.blob || photo.thumb) : (photo.thumb || photo.blob);
+    return u(blob);
+  };
 
   async function load() {
     data = await allData();
@@ -155,7 +162,7 @@ export async function render(ctx) {
     }
 
     const angles = photos.map((p) => `<button type="button" class="angle${p.id === state.photoId ? ' on' : ''}" data-photo="${p.id}" aria-label="看 ${esc(p.caption)}">
-        <span class="angle-in"><img src="${u(p.blob)}" alt="" draggable="false"></span>
+        <span class="angle-in"><img src="${imgOf(p)}" alt="" loading="lazy" decoding="async" draggable="false"></span>
       </button>`).join('');
 
     let bodyHTML = '';
@@ -200,7 +207,7 @@ export async function render(ctx) {
       <div class="photo-zone">
         <div class="stage-holder">
           ${photo ? `<div class="photo-frame${state.edit ? ' edit' : ''}" id="frame" data-photo="${photo.id}">
-            <img class="photo-img" src="${u(photo.blob)}" alt="${esc(area.name)} · ${esc(photo.caption)}" draggable="false">
+            <img class="photo-img" src="${imgOf(photo, true)}" alt="${esc(area.name)} · ${esc(photo.caption)}" decoding="async" draggable="false">
             ${state.edit ? '<div class="crop-dim"></div>' : ''}
             <div class="boxes" id="boxes">${boxesHTML}</div>
             ${state.edit ? '<div class="snap-guides" id="snapGuides" aria-hidden="true"></div>' : ''}

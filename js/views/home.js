@@ -3,7 +3,7 @@ import { allData, groupBy, getCategories } from '../repo.js';
 import { getMeta, setMeta } from '../db.js';
 import { collectAlerts } from '../remind.js';
 import { esc } from '../util.js';
-import { icon, tabbar, blobUrl } from '../ui.js';
+import { icon, tabbar, photoImg } from '../ui.js';
 
 const BUB_COLORS = ['var(--yellow)', 'var(--mint)', 'var(--pink)', 'var(--blue)', 'var(--lilac)', 'var(--coral)'];
 const BACKUP_WEEK = 7 * 864e5;
@@ -32,19 +32,21 @@ export async function render(ctx) {
   const shown = cat ? areas.filter((a) => a.cats.has(cat)) : areas;
   const totalItems = areas.reduce((s, a) => s + a.itemCount, 0);
 
-  const cards = shown.map((a, i) => `
+  const cards = shown.map((a, i) => {
+    // 封面用 320px 缩略图（示例照片直接用 ./seed/ 小图），不用把整张 1280px 原图解到列表里
+    const cover = photoImg(a.cover, { alt: `${a.name} 的照片` });
+    return `
     <a class="area-card" href="#/area/${a.id}" data-area-card>
       <div class="area-thumb">
-        ${a.cover
-          ? `<img src="${blobUrl(a.cover.blob)}" alt="${esc(a.name)} 的照片" loading="lazy" decoding="async" draggable="false">`
-          : `<svg viewBox="0 0 400 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><use href="#illus-empty"></use></svg>`}
+        ${cover || `<svg viewBox="0 0 400 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><use href="#illus-empty"></use></svg>`}
         <span class="count-bub" style="background:${BUB_COLORS[i % BUB_COLORS.length]}">${a.itemCount}</span>
       </div>
       <div class="area-meta">
         <b>${esc(a.name)}</b>
         <small>${a.boxes.length} 个格子 · ${a.itemCount} 件东西</small>
       </div>
-    </a>`).join('');
+    </a>`;
+  }).join('');
 
   const addCard = `
     <a class="area-card add" href="#/new">

@@ -1,6 +1,6 @@
 // 物品编辑：名称、分类、数量+单位、到期与补货、标签、备注、在谁手上（借出记录）、特写照片、所在格子
 import { allData, getCategories, saveCategories, saveItem, deleteItem, restoreDeleted } from '../repo.js';
-import { compressFiles } from '../img.js';
+import { compressFiles, IMAGE_LIMITS } from '../img.js';
 import { esc, clamp, catStyle, uid, UNITS, boxColor } from '../util.js';
 import { icon, sourceSheet, busy, toast, confirmSheet, promptSheet, shake, openSheet, closeSheet, revokeLater } from '../ui.js';
 
@@ -380,7 +380,10 @@ export async function render(ctx) {
     if (!files.length) return;
     const done = busy('正在压缩照片…');
     try {
-      const { photos: got, skipped } = await compressFiles(files, { limit: 4 - st.photos.length });
+      // 物品特写不需要和储物区照片一样大：长边 1080 / 质量 0.75，另存 320px 缩略图备用
+      const { photos: got, skipped } = await compressFiles(files, {
+        limit: 4 - st.photos.length, maxSide: IMAGE_LIMITS.itemMaxSide, quality: IMAGE_LIMITS.itemQuality,
+      });
       done();
       if (!got.length) { toast('照片读不出来，换一张 JPG / PNG 试试'); return; }
       for (const ph of got) st.photos.push({ id: uid('ip'), ...ph });

@@ -40,6 +40,21 @@ export function revokeBlobUrls() {
   revokeLater(urls.splice(0));
 }
 
+/* ---------- 照片取图：统一处理「示例引用 / 缩略图 / 原图」----------
+   示例照片只存 src（./seed/xxx.jpg，来自 SW 预缓存，不占数据库）；
+   普通照片列表/封面优先用 320px 缩略图 thumb，没有就回退原图 blob；full=true 才用原图 */
+export function photoSrc(photo, full = false) {
+  if (!photo) return '';
+  if (photo.src) return String(photo.src);
+  const blob = full ? (photo.blob || photo.thumb) : (photo.thumb || photo.blob);
+  return blob ? blobUrl(blob) : '';
+}
+export function photoImg(photo, { alt = '', full = false, lazy = true } = {}) {
+  const src = photoSrc(photo, full);
+  if (!src) return '';
+  return `<img src="${esc(src)}" alt="${esc(alt)}"${lazy ? ' loading="lazy"' : ''} decoding="async" draggable="false">`;
+}
+
 /* ---------- Toast（可带一个操作按钮，比如「撤销」） ---------- */
 let toastWrap = null;
 export function toast(msg, type = '', opts = {}) {

@@ -1,7 +1,7 @@
 // 分享储物柜：选一个储物柜打成 zip 分享包，发文件给朋友
 import { allData } from '../repo.js';
 import { esc, fmtBytes } from '../util.js';
-import { icon, blobUrl, busy, toast } from '../ui.js';
+import { icon, photoImg, busy, toast } from '../ui.js';
 import { buildBackup, downloadBlob, shareBlob } from '../backup.js';
 
 export async function render(ctx) {
@@ -37,7 +37,7 @@ export async function render(ctx) {
   let selected = areas[0].id;
 
   const list = areas.map((a, i) => `<button type="button" class="area-pick${i === 0 ? ' on' : ''}" data-area="${a.id}">
-      <span class="ap-thumb">${a.cover ? `<img src="${blobUrl(a.cover.blob)}" alt="" loading="lazy" decoding="async" draggable="false">` : ''}</span>
+      <span class="ap-thumb">${a.cover ? photoImg(a.cover, { alt: '' }) : ''}</span>
       <span class="ap-main"><b>${esc(a.name)}</b><small>${a.photos.length} 张照片 · ${a.boxes.length} 个格子 · ${a.items.length} 件东西</small></span>
       <span class="ap-check">${icon('check', '')}</span>
     </button>`).join('');

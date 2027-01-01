@@ -1,8 +1,9 @@
-// 搜索：名称模糊匹配 + 拼音首字母/全拼，可按分类、标签筛选，点结果定位到照片上的格子
-import { allData, getCategories } from '../repo.js';
+// 搜索：名称模糊匹配 + 拼音首字母/全拼，可按分类、标签筛选，点结果定位到照片上的格子；支持批量选择（移动/改分类/删掉）
+import { allData, getCategories, deleteItems, moveItems, setItemsCategory, restoreDeleted } from '../repo.js';
 import { esc, debounce } from '../util.js';
-import { icon, stickerFor, toast } from '../ui.js';
+import { icon, stickerFor, toast, confirmSheet, busy } from '../ui.js';
 import { scoreName, markName } from '../search.js';
+import { bulkBarHTML, pickTargetBox, pickCategory } from '../bulk.js';
 
 export async function render(ctx) {
   const data = await allData();
@@ -29,12 +30,17 @@ export async function render(ctx) {
     q: (ctx.query.get('q') || '').trim(),
     cat: ctx.query.get('cat') || '',
     tag: ctx.query.get('tag') || '',
+    selecting: false,
+    sel: new Set(),
+    total: 0,
   };
 
   let resultsEl = null;
+  let bulkBarEl = null;
   let inputEl = null;
   let clearEl = null;
   let alive = true;
+  let root = null;
   const PAGE = 30;
   let shownCount = PAGE;
 
@@ -57,12 +63,28 @@ export async function render(ctx) {
     return list;
   }
 
+  function paintBulk() {
+    if (!root) return;
+    const page = root.querySelector('.s-search');
+    if (page) page.classList.toggle('selecting', state.selecting);
+    if (!bulkBarEl) return;
+    if (!state.selecting) { bulkBarEl.hidden = true; bulkBarEl.innerHTML = ''; return; }
+    bulkBarEl.hidden = false;
+    bulkBarEl.innerHTML = bulkBarHTML({
+      count: state.sel.size, total: state.total,
+      allSelected: state.total > 0 && state.sel.size === state.total,
+    });
+  }
+
   function resultHTML() {
     const list = compute();
+    state.total = list.length;
     const q = state.q.trim();
+    const bulkToggle = (list.length || state.selecting)
+      ? `<button type="button" class="top-txt" data-bulk-toggle>${state.selecting ? '完成' : '选择'}</button>` : '';
     const head = `<div class="result-head">
         <h3>${q ? `找到 <em>${list.length}</em> 件东西` : `全部 <em>${list.length}</em> 件东西`}</h3>
-        <span class="scribble">${q ? `搜 “${esc(q.length > 10 ? q.slice(0, 10) + '…' : q)}”` : (state.cat || state.tag ? '已按条件筛选' : '按最近更新排')}</span>
+        <span class="head-right"><span class="scribble">${q ? `搜 “${esc(q.length > 10 ? q.slice(0, 10) + '…' : q)}”` : (state.cat || state.tag ? '已按条件筛选' : '按最近更新排')}</span>${bulkToggle}</span>
       </div>`;
     if (!rows.length) {
       return `${head}<div class="empty-box">
@@ -86,13 +108,21 @@ export async function render(ctx) {
       const holder = it.holder ? `借给 ${it.holder}` : '';
       const qtyText = it.qty > 0 ? `${it.qty}${it.unit}` : '用完';
       const sub = [holder, it.category, qtyText, it.note].filter(Boolean).join(' · ');
-      return `<a class="result-card" href="#/area/${r.area.id}?photo=${r.photo.id}&hl=${r.box.id}">
-        ${stickerFor(it.category)}
+      const inner = `${stickerFor(it.category)}
         <span class="res-main">
           <span class="res-title"><b>${markName(it.name, r.hi, esc)}</b>${(it.tags || []).slice(0, 1).map((t) => `<span class="qty">${esc(t)}</span>`).join('')}</span>
           <small>${esc(sub)}</small>
           <span class="loc-line">${icon('pin', '')}<span>${esc(r.area.name)} › ${esc(r.photo.caption)} › ${esc(r.box.name)}</span></span>
-        </span>
+        </span>`;
+      if (state.selecting) {
+        const on = state.sel.has(it.id);
+        return `<button type="button" class="result-card selectable${on ? ' on' : ''}" data-pick="${esc(it.id)}" aria-pressed="${on ? 'true' : 'false'}">
+          ${inner}
+          <span class="pick-dot${on ? ' on' : ''}">${icon('check', '')}</span>
+        </button>`;
+      }
+      return `<a class="result-card" href="#/area/${r.area.id}?photo=${r.photo.id}&hl=${r.box.id}">
+        ${inner}
         <span class="go-btn">去看看${icon('arrow', '')}</span>
       </a>`;
     }).join('');
@@ -105,16 +135,15 @@ export async function render(ctx) {
     if (!resultsEl) return;
     if (resetPage) shownCount = PAGE;
     resultsEl.innerHTML = resultHTML();
+    paintBulk();
     const reset = resultsEl.querySelector('[data-reset-filter]');
     if (reset) reset.addEventListener('click', () => {
-      state.cat = ''; state.tag = '';
+      state.cat = ''; state.tag = ''; state.sel.clear();
       root.querySelectorAll('[data-cat]').forEach((b) => b.classList.toggle('on', b.dataset.cat === ''));
       root.querySelectorAll('[data-tag]').forEach((b) => b.classList.toggle('on', b.dataset.tag === ''));
       updateResults();
     });
   }
-
-  let root = null;
 
   const html = `
   <section class="page s-search">
@@ -146,6 +175,7 @@ export async function render(ctx) {
         <small>输入 cd 就能找到「充电器」；点结果上的「去看看」，直接跳到那一格并闪一下。</small>
       </div>
     </div>
+    <div class="bulk-bar" id="bulkBar" hidden></div>
   </section>`;
 
   return {
@@ -154,11 +184,11 @@ export async function render(ctx) {
     mount(el) {
       root = el;
       resultsEl = el.querySelector('#results');
+      bulkBarEl = el.querySelector('#bulkBar');
       inputEl = el.querySelector('#q');
       clearEl = el.querySelector('[data-clear]');
 
-      const syncHash = debounce(() => {
-        // 已经离开搜索页（例如刚输入完就点了结果）：不能再改地址栏
+      const writeHash = () => {
         if (!alive) return;
         const p = new URLSearchParams();
         if (state.q.trim()) p.set('q', state.q.trim());
@@ -166,10 +196,82 @@ export async function render(ctx) {
         if (state.tag) p.set('tag', state.tag);
         const h = '#/search' + (p.toString() ? '?' + p.toString() : '');
         try { history.replaceState(history.state || { xg: 1 }, '', h); } catch (e) { /* ignore */ }
-      }, 220);
+      };
+      const syncHash = debounce(writeHash, 220);
+
+      const exitSelect = () => { state.selecting = false; state.sel.clear(); updateResults(false); };
+
+      const doMove = async () => {
+        if (!state.sel.size) return;
+        const ids = Array.from(state.sel);
+        const targetId = await pickTargetBox(data, { title: `把 ${ids.length} 件东西搬到哪一格` });
+        if (!targetId) return;
+        const target = data.boxes.find((b) => b.id === targetId);
+        const done = busy('正在搬…');
+        try {
+          const moved = await moveItems(ids, targetId);
+          done();
+          writeHash();
+          ctx.refresh();
+          toast(moved ? `搬好了：${moved} 件 →「${target ? target.name : '新格子'}」` : '选中的东西已经在那个格子里了', 'ok');
+        } catch (e) {
+          done();
+          console.error(e);
+          toast(e && e.message ? e.message : '没搬成，再试一次');
+        }
+      };
+
+      const doCategory = async () => {
+        if (!state.sel.size) return;
+        const ids = Array.from(state.sel);
+        const cat = await pickCategory(categories, { title: `把 ${ids.length} 件东西改成哪个分类` });
+        if (!cat) return;
+        const done = busy('正在改分类…');
+        try {
+          const n = await setItemsCategory(ids, cat);
+          done();
+          writeHash();
+          ctx.refresh();
+          toast(n ? `改好了：${n} 件 →「${cat}」` : '选中的东西已经是这个分类了', 'ok');
+        } catch (e) {
+          done();
+          console.error(e);
+          toast(e && e.message ? e.message : '没改成，再试一次');
+        }
+      };
+
+      const doDelete = async () => {
+        if (!state.sel.size) return;
+        const ids = Array.from(state.sel);
+        const yes = await confirmSheet({
+          title: `删掉选中的 ${ids.length} 件东西？`,
+          message: '选中的东西会一起删掉。删掉后马上点「撤销」还能找回；7 天内也可以到「我的 → 最近删除」里恢复。',
+          okText: `删掉 ${ids.length} 件`, danger: true,
+        });
+        if (!yes) return;
+        try {
+          const snap = await deleteItems(ids);
+          writeHash();
+          ctx.refresh();
+          toast(`已删掉 ${ids.length} 件东西`, '', {
+            action: {
+              label: '撤销',
+              onClick: async () => {
+                await restoreDeleted(snap);
+                ctx.refresh();
+                toast('找回来了', 'ok');
+              },
+            },
+          });
+        } catch (e) {
+          console.error(e);
+          toast('没删成，再试一次');
+        }
+      };
 
       const onInput = () => {
         state.q = inputEl.value;
+        state.sel.clear();
         if (clearEl) clearEl.hidden = !state.q;
         updateResults();
         syncHash();
@@ -179,24 +281,59 @@ export async function render(ctx) {
         if (e.key === 'Enter') { e.preventDefault(); inputEl.blur(); }
       });
       if (clearEl) clearEl.addEventListener('click', () => {
-        inputEl.value = ''; state.q = ''; clearEl.hidden = true; inputEl.focus(); updateResults(); syncHash();
+        inputEl.value = ''; state.q = ''; state.sel.clear(); clearEl.hidden = true; inputEl.focus(); updateResults(); syncHash();
       });
       el.querySelector('[data-cancel]').addEventListener('click', () => ctx.back('#/home'));
 
       el.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => {
         state.cat = b.dataset.cat;
+        state.sel.clear();
         el.querySelectorAll('[data-cat]').forEach((x) => x.classList.toggle('on', x === b));
         updateResults(); syncHash();
       }));
       el.querySelectorAll('[data-tag]').forEach((b) => b.addEventListener('click', () => {
         state.tag = b.dataset.tag;
+        state.sel.clear();
         el.querySelectorAll('[data-tag]').forEach((x) => x.classList.toggle('on', x === b));
         updateResults(); syncHash();
       }));
+
       resultsEl.addEventListener('click', (e) => {
-        if (!e.target.closest('[data-more]')) return;
+        const t = e.target;
+        if (t.closest('[data-bulk-toggle]')) {
+          if (state.selecting) exitSelect();
+          else { state.selecting = true; state.sel.clear(); updateResults(false); }
+          return;
+        }
+        const pickEl = t.closest('[data-pick]');
+        if (pickEl && state.selecting) {
+          const id = pickEl.dataset.pick;
+          if (state.sel.has(id)) state.sel.delete(id); else state.sel.add(id);
+          const on = state.sel.has(id);
+          pickEl.classList.toggle('on', on);
+          pickEl.setAttribute('aria-pressed', on ? 'true' : 'false');
+          const dot = pickEl.querySelector('.pick-dot');
+          if (dot) dot.classList.toggle('on', on);
+          paintBulk();
+          return;
+        }
+        if (!t.closest('[data-more]')) return;
         shownCount += PAGE;
         updateResults(false);
+      });
+
+      bulkBarEl.addEventListener('click', (e) => {
+        const t = e.target;
+        if (t.closest('[data-bulk-all]')) {
+          const list = compute();
+          if (state.sel.size === list.length && list.length) state.sel.clear();
+          else list.forEach((r) => state.sel.add(r.item.id));
+          updateResults(false);
+          return;
+        }
+        if (t.closest('[data-bulk-move]')) { doMove(); return; }
+        if (t.closest('[data-bulk-cat]')) { doCategory(); return; }
+        if (t.closest('[data-bulk-del]')) { doDelete(); }
       });
 
       updateResults();
