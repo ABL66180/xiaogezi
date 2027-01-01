@@ -14,6 +14,7 @@ import { render as renderCategories } from './views/categories.js';
 import { render as renderShare } from './views/share.js';
 import { render as renderTrash } from './views/trash.js';
 import { render as renderLoans } from './views/loans.js';
+import { render as renderExpire } from './views/expire.js';
 import { render as renderSlim } from './views/slim.js';
 import { closeLightbox } from './lightbox.js';
 import { revokeBlobUrls, dropLayers, toast, openSheet, closeSheet, icon } from './ui.js';
@@ -217,6 +218,7 @@ function resolveView(ctx) {
   if (a === 'area') return { name: 'area', mod: { render: renderArea } };
   if (a === 'box') return { name: 'box', mod: { render: renderBox } };
   if (a === 'item') return { name: 'item', mod: { render: renderItem } };
+  if (a === 'expire') return { name: 'expire', mod: { render: renderExpire } };
   if (a === 'me') {
     if (b === 'backup') return { name: 'backup', mod: { render: renderBackup } };
     if (b === 'categories') return { name: 'categories', mod: { render: renderCategories } };

@@ -76,3 +76,21 @@ export function collectAlerts(items) {
   });
   return out;
 }
+
+/* 到期表：所有填了有效到期日的物品，按到期时间从近到远排（逾期最久的排最前） */
+export function expireList(items) {
+  const rows = [];
+  for (const it of items || []) {
+    const d = daysUntil(it && it.expire);
+    if (d == null) continue;
+    rows.push({ item: it, days: d, date: String(it.expire) });
+  }
+  rows.sort((a, b) => a.days - b.days || String(a.item.name || '').localeCompare(String(b.item.name || ''), 'zh'));
+  const counts = { total: rows.length, expired: 0, soon: 0, later: 0 };
+  for (const r of rows) {
+    if (r.days < 0) counts.expired++;
+    else if (r.days <= EXPIRE_SOON_DAYS) counts.soon++;
+    else counts.later++;
+  }
+  return { rows, counts };
+}

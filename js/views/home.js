@@ -1,7 +1,7 @@
 // 首页：搜索入口 + 提醒 + 分类筛选 + 储物区卡片墙
 import { allData, groupBy, getCategories } from '../repo.js';
 import { getMeta, setMeta } from '../db.js';
-import { collectAlerts } from '../remind.js';
+import { collectAlerts, expireList } from '../remind.js';
 import { esc } from '../util.js';
 import { icon, tabbar, photoImg } from '../ui.js';
 
@@ -75,6 +75,7 @@ export async function render(ctx) {
   }
 
   /* 到期 / 借出 / 补货提醒：有自己的数据时才显示；默认先列 4 条，多的可以点开看 */
+  const exp = demo ? { rows: [], counts: { total: 0, expired: 0, soon: 0, later: 0 } } : expireList(data.items);
   const alerts = demo ? [] : collectAlerts(data.items);
   let alertsHTML = '';
   if (alerts.length) {
@@ -85,12 +86,24 @@ export async function render(ctx) {
       </a>`;
     const top = alerts.slice(0, 4);
     const rest = alerts.slice(4);
+    const expireLink = exp.counts.total ? `<a class="mini-link expire-link" href="#/expire">到期表 ›</a>` : '';
     alertsHTML = `<div class="alert-panel" id="homeAlerts">
-      <div class="sec-title-row"><h3>该留意</h3><span class="mini-count">${alerts.length} 件</span></div>
+      <div class="sec-title-row"><h3>该留意</h3><span class="alert-head-right"><span class="mini-count">${alerts.length} 件</span>${expireLink}</span></div>
       <div class="alert-list" id="alertList">${top.map(alertRow).join('')}</div>
       ${rest.length ? `<div class="alert-list alert-rest" id="alertRest" hidden>${rest.map(alertRow).join('')}</div>
       <button class="alert-more" type="button" data-alert-more data-n="${rest.length}">还有 ${rest.length} 件也要留意 ▾</button>` : ''}
     </div>`;
+  }
+
+  /* 没有任何提醒、但有填了到期日的东西（都在 30 天以后）时，也给一个进「到期表」的入口 */
+  let expireEntry = '';
+  if (!alerts.length && exp.counts.total) {
+    const first = exp.rows[0];
+    expireEntry = `<a class="expire-entry" id="expireEntry" href="#/expire">
+      <span class="expire-entry-ico">${icon('cal', '')}</span>
+      <span class="expire-entry-txt"><b>到期表</b><small>${exp.counts.total} 件填了到期日，最近一件${first.days === 0 ? '今天到期' : `还有 ${first.days} 天`}</small></span>
+      <span class="mini-link">查看 ›</span>
+    </a>`;
   }
 
   /* 首页提示条：示例 → 备份提醒（一天最多出现一次）→ 安装引导 */
@@ -135,7 +148,7 @@ export async function render(ctx) {
       ${categories.map((c) => `<a class="chip ${cat === c ? 'on' : ''}" href="#/home?cat=${encodeURIComponent(c)}">${esc(c)}</a>`).join('')}
     </div>` : ''}
 
-    ${alertsHTML}
+    ${alertsHTML}${expireEntry}
 
     <div class="sec-head">
       <h3>我的储物区 <em>${cat ? shown.length + '/' + areas.length : areas.length}</em></h3>
