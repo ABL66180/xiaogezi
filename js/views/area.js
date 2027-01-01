@@ -1,8 +1,8 @@
 // 储物区页：多角度照片切换 + 照片上叠格子框 + 画框/调整模式
-import { allData, addPhoto, saveBox, deleteBox, renameArea, deleteArea } from '../repo.js';
+import { allData, addPhoto, saveBox, deleteBox, renameArea, deleteArea, restoreDeleted } from '../repo.js';
 import { compressFiles } from '../img.js';
 import { esc, clamp, boxColor, BOX_COLORS, BOX_COLOR_KEYS } from '../util.js';
-import { icon, fitAndWatch, decorateBoxes, sourceSheet, busy, toast, confirmSheet, promptSheet, shake } from '../ui.js';
+import { icon, fitAndWatch, decorateBoxes, sourceSheet, busy, toast, confirmSheet, promptSheet, shake, revokeLater } from '../ui.js';
 
 const MIN_SIZE = 0.045;
 const QUICK_BOX_NAMES = ['上层', '下层', '左格', '右格', '抽屉', '小盒子'];
@@ -136,7 +136,8 @@ export async function render(ctx) {
         ${ed.isNew
           ? `<button class="btn ghost" type="button" data-act="ed-cancel">取消</button><button class="btn primary" type="button" data-act="ed-save">${icon('check')}保存格子</button>`
           : `<button class="btn danger" type="button" data-act="ed-delete">${icon('trash')}删掉</button><button class="btn primary" type="button" data-act="ed-save">${icon('check')}保存修改</button>`}
-      </div>`;
+      </div>
+      ${ed.isNew ? '' : `<button class="btn ghost sm block dup-btn" type="button" data-act="dup-box">${icon('plus', '')}复制这个尺寸，再画一个</button>`}`;
   }
 
   function buildHTML() {
@@ -202,6 +203,7 @@ export async function render(ctx) {
             <img class="photo-img" src="${u(photo.blob)}" alt="${esc(area.name)} · ${esc(photo.caption)}" draggable="false">
             ${state.edit ? '<div class="crop-dim"></div>' : ''}
             <div class="boxes" id="boxes">${boxesHTML}</div>
+            ${state.edit ? '<div class="snap-guides" id="snapGuides" aria-hidden="true"></div>' : ''}
             ${hintHTML}
           </div>` : `<div class="empty-box"><b>还没有照片</b><small>点下面的相机按钮加一张吧。</small></div>`}
         </div>
@@ -213,6 +215,37 @@ export async function render(ctx) {
 
       ${bodyHTML}
     </section>`;
+  }
+
+  /* ---------------- 吸附辅助线 ---------------- */
+  function clearGuides() {
+    const h = root && root.querySelector('#snapGuides');
+    if (h) h.innerHTML = '';
+  }
+  function showGuides(vx, hy) {
+    const h = root && root.querySelector('#snapGuides');
+    if (!h) return;
+    let html = '';
+    for (const x of vx) html += `<i class="snap-guide v" style="left:${(x * 100).toFixed(3)}%"></i>`;
+    for (const y of hy) html += `<i class="snap-guide h" style="top:${(y * 100).toFixed(3)}%"></i>`;
+    h.innerHTML = html;
+  }
+  function nearestLine(v, lines, thr) {
+    let best = null;
+    for (const c of lines) {
+      const d = Math.abs(v - c);
+      if (d <= thr && (!best || d < best.d)) best = { d, v: c };
+    }
+    return best;
+  }
+  /* 整块移动时：左缘 / 中心 / 右缘 哪条线最近就吸哪条 */
+  function snapMoveDelta(pos, size, lines, thr) {
+    let best = null;
+    for (const off of [0, size / 2, size]) {
+      const m = nearestLine(pos + off, lines, thr);
+      if (m && (!best || m.d < best.d)) best = { d: m.d, shift: m.v - (pos + off), at: m.v };
+    }
+    return best;
   }
 
   /* ---------------- 画框手势 ---------------- */
@@ -263,15 +296,25 @@ export async function render(ctx) {
     }
     e.preventDefault();
     const start = { x: e.clientX, y: e.clientY };
-    if (handleEl && ed && boxEl) {
-      gesture = { type: 'resize', handle: handleEl.dataset.h || 'br', start, rect, orig: { x: ed.x, y: ed.y, w: ed.w, h: ed.h }, boxEl, moved: false };
-    } else if (boxEl && boxEl.dataset.draft === '1' && ed && ed.isNew) {
-      gesture = { type: 'move', start, rect, orig: { x: ed.x, y: ed.y, w: ed.w, h: ed.h }, boxEl, moved: false };
-    } else if (boxEl && ed && !ed.isNew && boxEl.dataset.box === ed.id) {
-      gesture = { type: 'move', start, rect, orig: { x: ed.x, y: ed.y, w: ed.w, h: ed.h }, boxEl, moved: false };
-    } else {
-      gesture = { type: 'draw', start, rect, p0: pointerPos(e, rect), boxEl: null, moved: false, frame };
+    // 吸附参考线：照片边/中线 + 同一张照片上其它格子的边与中线
+    const vLines = [0, 0.5, 1], hLines = [0, 0.5, 1];
+    for (const b of boxesOf(state.photoId)) {
+      if (ed && !ed.isNew && b.id === ed.id) continue;
+      if (boxEl && b.id === boxEl.dataset.box) continue;
+      vLines.push(b.x, b.x + b.w / 2, b.x + b.w);
+      hLines.push(b.y, b.y + b.h / 2, b.y + b.h);
     }
+    const snap = { v: vLines, h: hLines, tx: 7 / rect.width, ty: 7 / rect.height };
+    if (handleEl && ed && boxEl) {
+      gesture = { type: 'resize', handle: handleEl.dataset.h || 'br', start, rect, orig: { x: ed.x, y: ed.y, w: ed.w, h: ed.h }, boxEl, moved: false, snap, gx: [], gy: [] };
+    } else if (boxEl && boxEl.dataset.draft === '1' && ed && ed.isNew) {
+      gesture = { type: 'move', start, rect, orig: { x: ed.x, y: ed.y, w: ed.w, h: ed.h }, boxEl, moved: false, snap, gx: [], gy: [] };
+    } else if (boxEl && ed && !ed.isNew && boxEl.dataset.box === ed.id) {
+      gesture = { type: 'move', start, rect, orig: { x: ed.x, y: ed.y, w: ed.w, h: ed.h }, boxEl, moved: false, snap, gx: [], gy: [] };
+    } else {
+      gesture = { type: 'draw', start, rect, p0: pointerPos(e, rect), boxEl: null, moved: false, frame, snap, gx: [], gy: [] };
+    }
+    clearGuides();
     try { frame.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     window.addEventListener('pointermove', onPointerMove, { passive: false });
     window.addEventListener('pointerup', onPointerUp);
@@ -285,17 +328,27 @@ export async function render(ctx) {
     if (!g.moved && !far) return;
     g.moved = true;
     e.preventDefault();
+    g.gx = []; g.gy = [];
     if (g.type === 'draw') {
       if (!g.activated) {
         g.activated = true;
         if (state.editor) { state.editor = null; clearActiveDom(); refreshEditorPanel(); }
       }
       const p = pointerPos(e, g.rect);
-      const x = clamp(Math.min(g.p0.x, p.x), 0, 1);
-      const y = clamp(Math.min(g.p0.y, p.y), 0, 1);
-      const w = clamp(Math.abs(p.x - g.p0.x), 0, 1 - x);
-      const h = clamp(Math.abs(p.y - g.p0.y), 0, 1 - y);
-      g.cur = { x, y, w, h };
+      let x = clamp(Math.min(g.p0.x, p.x), 0, 1);
+      let y = clamp(Math.min(g.p0.y, p.y), 0, 1);
+      let w = clamp(Math.abs(p.x - g.p0.x), 0, 1 - x);
+      let h = clamp(Math.abs(p.y - g.p0.y), 0, 1 - y);
+      // 吸附：左右边、上下边各自靠近参考线就贴上去，并显示辅助线
+      const L = nearestLine(x, g.snap.v, g.snap.tx);
+      if (L && (x + w) - L.v >= MIN_SIZE) { w = (x + w) - L.v; x = L.v; g.gx.push(L.v); }
+      const R = nearestLine(x + w, g.snap.v, g.snap.tx);
+      if (R && R.v - x >= MIN_SIZE) { w = R.v - x; g.gx.push(R.v); }
+      const T = nearestLine(y, g.snap.h, g.snap.ty);
+      if (T && (y + h) - T.v >= MIN_SIZE) { h = (y + h) - T.v; y = T.v; g.gy.push(T.v); }
+      const B = nearestLine(y + h, g.snap.h, g.snap.ty);
+      if (B && B.v - y >= MIN_SIZE) { h = B.v - y; g.gy.push(B.v); }
+      g.cur = { x: clamp(x, 0, 1), y: clamp(y, 0, 1), w, h };
       if (!g.boxEl) {
         const holder = root.querySelector('#boxes');
         if (!holder) return;
@@ -306,26 +359,47 @@ export async function render(ctx) {
         holder.appendChild(g.boxEl);
       }
       applyRect(g.boxEl, g.cur);
+      showGuides(g.gx, g.gy);
     } else if (g.type === 'move') {
       const dx = (e.clientX - g.start.x) / g.rect.width;
       const dy = (e.clientY - g.start.y) / g.rect.height;
-      g.cur = {
-        x: clamp(g.orig.x + dx, 0, 1 - g.orig.w),
-        y: clamp(g.orig.y + dy, 0, 1 - g.orig.h),
-        w: g.orig.w, h: g.orig.h,
-      };
+      let x = clamp(g.orig.x + dx, 0, 1 - g.orig.w);
+      let y = clamp(g.orig.y + dy, 0, 1 - g.orig.h);
+      const mx = snapMoveDelta(x, g.orig.w, g.snap.v, g.snap.tx);
+      if (mx) { const nx = x + mx.shift; if (nx >= 0 && nx <= 1 - g.orig.w) { x = nx; g.gx.push(mx.at); } }
+      const my = snapMoveDelta(y, g.orig.h, g.snap.h, g.snap.ty);
+      if (my) { const ny = y + my.shift; if (ny >= 0 && ny <= 1 - g.orig.h) { y = ny; g.gy.push(my.at); } }
+      g.cur = { x, y, w: g.orig.w, h: g.orig.h };
       applyRect(g.boxEl, g.cur);
+      showGuides(g.gx, g.gy);
     } else if (g.type === 'resize') {
       const dx = (e.clientX - g.start.x) / g.rect.width;
       const dy = (e.clientY - g.start.y) / g.rect.height;
       const o = g.orig;
       let x = o.x, y = o.y, w = o.w, h = o.h;
-      if (g.handle.includes('r')) w = clamp(o.w + dx, MIN_SIZE, 1 - o.x);
-      if (g.handle.includes('l')) { w = clamp(o.w - dx, MIN_SIZE, o.x + o.w); x = o.x + o.w - w; }
-      if (g.handle.includes('b')) h = clamp(o.h + dy, MIN_SIZE, 1 - o.y);
-      if (g.handle.includes('t')) { h = clamp(o.h - dy, MIN_SIZE, o.y + o.h); y = o.y + o.h - h; }
+      if (g.handle.includes('r')) {
+        w = clamp(o.w + dx, MIN_SIZE, 1 - o.x);
+        const m = nearestLine(o.x + w, g.snap.v, g.snap.tx);
+        if (m && m.v - o.x >= MIN_SIZE) { w = m.v - o.x; g.gx.push(m.v); }
+      }
+      if (g.handle.includes('l')) {
+        w = clamp(o.w - dx, MIN_SIZE, o.x + o.w); x = o.x + o.w - w;
+        const m = nearestLine(x, g.snap.v, g.snap.tx);
+        if (m && o.x + o.w - m.v >= MIN_SIZE) { x = m.v; w = o.x + o.w - x; g.gx.push(m.v); }
+      }
+      if (g.handle.includes('b')) {
+        h = clamp(o.h + dy, MIN_SIZE, 1 - o.y);
+        const m = nearestLine(o.y + h, g.snap.h, g.snap.ty);
+        if (m && m.v - o.y >= MIN_SIZE) { h = m.v - o.y; g.gy.push(m.v); }
+      }
+      if (g.handle.includes('t')) {
+        h = clamp(o.h - dy, MIN_SIZE, o.y + o.h); y = o.y + o.h - h;
+        const m = nearestLine(y, g.snap.h, g.snap.ty);
+        if (m && o.y + o.h - m.v >= MIN_SIZE) { y = m.v; h = o.y + o.h - y; g.gy.push(m.v); }
+      }
       g.cur = { x: clamp(x, 0, 1 - w), y: clamp(y, 0, 1 - h), w, h };
       applyRect(g.boxEl, g.cur);
+      showGuides(g.gx, g.gy);
     }
   }
 
@@ -333,6 +407,7 @@ export async function render(ctx) {
     if (!gesture) return;
     const g = gesture;
     gesture = null;
+    clearGuides();
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
     window.removeEventListener('pointercancel', onPointerUp);
@@ -434,6 +509,17 @@ export async function render(ctx) {
       }
       return;
     }
+    if (act === 'dup-box') {
+      const ed = state.editor;
+      if (!ed || ed.isNew) return;
+      const w = ed.w, h = ed.h;
+      state.editor = {
+        isNew: true, x: clamp(ed.x + 0.03, 0, 1 - w), y: clamp(ed.y + 0.03, 0, 1 - h), w, h, name: '', color: ed.color,
+      };
+      paint({ focusName: true });
+      toast('照这个尺寸画了一个新的，拖到位置上再起名');
+      return;
+    }
     if (act === 'ed-cancel') {
       state.editor = null;
       paint();
@@ -471,16 +557,28 @@ export async function render(ctx) {
       const n = data.items.filter((i) => i.boxId === b.id).length;
       const yes = await confirmSheet({
         title: `删掉「${b.name}」这个格子？`,
-        message: n ? `格子里放的 ${n} 件东西会跟着一起删掉，不能撤销。` : '这个格子里没有东西，删掉后不能撤销。',
+        message: n ? `格子里放的 ${n} 件东西会跟着一起删掉；删掉后马上点「撤销」还能找回。` : '这个格子里没有东西；删掉后马上点「撤销」还能找回。',
         okText: '删掉格子', danger: true,
       });
       if (!yes) return;
-      await deleteBox(b.id);
+      const snap = await deleteBox(b.id);
       await load();
       state.editor = null;
       state.hl = '';
       paint();
-      toast('格子删掉了');
+      toast(`已删掉「${b.name}」`, '', {
+        action: {
+          label: '撤销',
+          onClick: async () => {
+            await restoreDeleted(snap);
+            await load();
+            state.editor = null;
+            state.hl = '';
+            paint();
+            toast('找回来了', 'ok');
+          },
+        },
+      });
       return;
     }
     if (act === 'rename-area') {
@@ -500,13 +598,22 @@ export async function render(ctx) {
       const ni = data.items.filter((i) => i.areaId === areaId).length;
       const yes = await confirmSheet({
         title: `删掉「${area.name}」？`,
-        message: `里面的 ${photos.length} 张照片、${nb} 个格子、${ni} 件东西会一起删掉，不能撤销。`,
+        message: `里面的 ${photos.length} 张照片、${nb} 个格子、${ni} 件东西会一起删掉；删掉后马上点「撤销」还能找回。`,
         okText: '删掉储物区', danger: true,
       });
       if (!yes) return;
-      await deleteArea(areaId);
+      const snap = await deleteArea(areaId);
       ctx.go('#/home', { replace: true });
-      toast('储物区删掉了');
+      toast(`已删掉「${area.name}」`, '', {
+        action: {
+          label: '撤销',
+          onClick: async () => {
+            await restoreDeleted(snap);
+            ctx.go('#/area/' + areaId, { replace: true });
+            toast('储物区找回来了', 'ok');
+          },
+        },
+      });
     }
   }
 
@@ -577,7 +684,7 @@ export async function render(ctx) {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
-      urlCache.forEach((x) => { try { URL.revokeObjectURL(x); } catch (e) { /* ignore */ } });
+      revokeLater(urlCache.values());
       urlCache.clear();
     },
   };

@@ -1,5 +1,7 @@
-/* 小格子 Service Worker：预缓存应用外壳 + 示例插图，离线可用 */
-const VERSION = 'xgz-v4';
+/* 小格子 Service Worker：预缓存应用外壳 + 示例插图，离线可用
+   改前端资源时把 VERSION 加一，同时把 js/util.js 里的 SW_VERSION 改成一样的值，
+   网页打开时靠这两个值比对来提示「有新版本，刷新即可」 */
+const VERSION = 'xgz-v5';
 const PRECACHE = [
   './',
   './index.html',
@@ -17,6 +19,7 @@ const PRECACHE = [
   './js/img.js',
   './js/zip.js',
   './js/search.js',
+  './js/remind.js',
   './js/pinyin-data.js',
   './js/backup.js',
   './js/seed.js',
@@ -57,6 +60,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // sw.js 本身直接走网络：页面靠读取最新的 sw.js 判断有没有新版本（不能被缓存住）
+  if (url.pathname.endsWith('/sw.js')) return;
 
   // 页面导航：有网先取最新（避免老页面卡在缓存里），断网或超时回退缓存
   if (req.mode === 'navigate') {

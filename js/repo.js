@@ -80,6 +80,7 @@ export async function renameArea(areaId, name) {
 }
 
 export async function deleteArea(areaId) {
+  const area = await db.get('areas', areaId);
   const photos = await db.byIndex('photos', 'areaId', areaId);
   const boxes = await db.byIndex('boxes', 'areaId', areaId);
   const items = await db.byIndex('items', 'areaId', areaId);
@@ -87,6 +88,8 @@ export async function deleteArea(areaId) {
   await db.delMany('boxes', boxes.map((x) => x.id));
   await db.delMany('photos', photos.map((x) => x.id));
   await db.del('areas', areaId);
+  // 返回被删掉的快照，调用方可以放进「撤销」里恢复
+  return { areas: area ? [area] : [], photos, boxes, items };
 }
 
 export async function addPhoto(areaId, { blob, width, height, caption }) {
@@ -138,26 +141,62 @@ export async function saveBox(box) {
 
 export async function deleteBox(boxId) {
   const box = await db.get('boxes', boxId);
-  if (!box) return;
+  if (!box) return null;
   const items = await db.byIndex('items', 'boxId', boxId);
   await db.delMany('items', items.map((x) => x.id));
   await db.del('boxes', boxId);
   await touchArea(box.areaId);
+  return { boxes: [box], items };
 }
 
 /* ---------------- 物品 ---------------- */
+/* 借出记录：只保留有借给谁的记录；backAt 为空表示还没归还 */
+function cleanLoans(raw) {
+  const list = Array.isArray(raw) ? raw.slice(-50) : [];
+  const out = [];
+  for (const l of list) {
+    if (!l) continue;
+    const who = String(l.who || '').trim().slice(0, 16);
+    if (!who) continue;
+    const outAt = Number(l.outAt) || Date.now();
+    const backAt = l.backAt ? Number(l.backAt) : null;
+    out.push({ id: l.id || uid('l'), who, outAt, backAt });
+  }
+  return out;
+}
+
+/* 当前持有人由最末一条未归还的借出记录决定；没有借出就是本人持有（''） */
+export function holderFromLoans(loans) {
+  const list = Array.isArray(loans) ? loans : [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (!list[i] || !list[i].who) continue;
+    if (!list[i].backAt) return String(list[i].who);
+  }
+  return '';
+}
+
 function normalizeItem(raw) {
   const photos = (raw.photos || []).map((p) => ({
     id: p.id || uid('ip'), blob: p.blob, width: p.width || 0, height: p.height || 0,
   }));
+  const qtyRaw = raw.qty === undefined || raw.qty === null || raw.qty === '' ? 1 : Number(raw.qty);
+  const qty = clamp(Number.isFinite(qtyRaw) ? Math.round(qtyRaw) : 1, 0, 9999);
+  const lowRaw = raw.low === undefined || raw.low === null || raw.low === '' ? null : Number(raw.low);
+  const low = lowRaw != null && Number.isFinite(lowRaw) ? clamp(Math.round(lowRaw), 0, 9999) : null;
+  const expire = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.expire || '')) ? String(raw.expire) : '';
+  const loans = cleanLoans(raw.loans);
   return {
     name: String(raw.name || '').trim(),
     category: String(raw.category || '其他').trim() || '其他',
     note: String(raw.note || '').trim(),
-    qty: Math.max(1, Math.round(Number(raw.qty) || 1)),
+    qty,
     unit: String(raw.unit || '个').trim() || '个',
     tags: Array.from(new Set((raw.tags || []).map((t) => String(t).trim()).filter(Boolean))).slice(0, 8),
     photos,
+    expire,
+    low,
+    loans,
+    holder: holderFromLoans(loans),
   };
 }
 
@@ -186,8 +225,23 @@ export async function saveItem(raw) {
 
 export async function deleteItem(itemId) {
   const it = await db.get('items', itemId);
+  if (!it) return null;
   await db.del('items', itemId);
-  if (it) await touchArea(it.areaId);
+  await touchArea(it.areaId);
+  return { items: [it] };
+}
+
+/* 撤销删除：把 deleteArea / deleteBox / deleteItem 返回的快照原样放回去 */
+export async function restoreDeleted(snap) {
+  if (!snap) return false;
+  if (snap.areas && snap.areas.length) await db.putMany('areas', snap.areas);
+  if (snap.photos && snap.photos.length) await db.putMany('photos', snap.photos);
+  if (snap.boxes && snap.boxes.length) await db.putMany('boxes', snap.boxes);
+  if (snap.items && snap.items.length) await db.putMany('items', snap.items);
+  const areaIds = new Set();
+  for (const k of ['areas', 'boxes', 'items']) for (const x of snap[k] || []) if (x.areaId) areaIds.add(x.areaId);
+  for (const id of areaIds) await touchArea(id);
+  return true;
 }
 
 export async function moveItem(itemId, boxId) {
@@ -225,16 +279,17 @@ export async function clearAllData() {
   await setMeta('categories', DEFAULT_CATEGORIES.slice());
 }
 
-/* 请求持久化存储，降低被系统回收的概率 */
+/* 请求持久化存储，降低被系统回收的概率；结果记进 meta 供「关于」展示 */
 export async function requestPersistence() {
+  let ok = false;
   try {
     if (navigator.storage && navigator.storage.persist) {
       const already = navigator.storage.persisted ? await navigator.storage.persisted() : false;
-      if (already) return true;
-      return await navigator.storage.persist();
+      ok = already ? true : await navigator.storage.persist();
     }
   } catch (e) { /* ignore */ }
-  return false;
+  try { await setMeta('persisted', !!ok); } catch (e) { /* ignore */ }
+  return ok;
 }
 
 export async function storageEstimate() {

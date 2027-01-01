@@ -793,3 +793,97 @@ textarea.input { resize: none; font-weight: 400; font-size: 13px; font-family: i
 .panel h3 .ic { width: 18px; height: 18px; }
 .cat-row .mini-icon { overflow: hidden; }
 .panel .btn .ic, .sheet-actions .btn .ic { width: 18px; height: 18px; }
+
+/* ============================================================
+   追加：撤销提示 / 吸附辅助线 / 提醒 / 借出记录 / 关于
+   ============================================================ */
+/* 带操作按钮的 toast（例如「撤销」） */
+.toast.has-act { display: flex; align-items: center; gap: 10px; border-radius: 18px; padding: 8px 9px 8px 14px; pointer-events: auto; }
+.toast-msg { flex: 1; min-width: 0; text-align: left; }
+.toast-act {
+  flex: none; background: var(--yellow); color: var(--ink); border: 2px solid var(--ink); border-radius: 999px;
+  padding: 4px 13px; font: 700 12px var(--font-d); line-height: 1.4; box-shadow: 1.5px 1.5px 0 rgba(0, 0, 0, .3);
+}
+.toast-act:active { transform: translate(1px, 1px); box-shadow: none; }
+
+/* 画框吸附辅助线 */
+.snap-guides { position: absolute; inset: 0; overflow: hidden; border-radius: 20px; pointer-events: none; z-index: 6; }
+.snap-guide { position: absolute; }
+.snap-guide.v { top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--coral-deep); }
+.snap-guide.h { left: 0; right: 0; height: 0; border-top: 2px dashed var(--coral-deep); }
+.dup-btn { margin-top: 9px; width: 100%; font-size: 13px; padding: 9px 12px; }
+.dup-btn .ic { width: 16px; height: 16px; }
+
+/* 首页「该留意」提醒 */
+.alert-panel {
+  margin: 12px 16px 0; background: var(--yellow-soft); border: 2px solid var(--ink); border-radius: 18px;
+  padding: 10px 11px 9px; box-shadow: var(--shadow-s); flex: none; min-width: 0;
+}
+.alert-panel .sec-title-row { margin-bottom: 7px; }
+.alert-list { display: flex; flex-direction: column; gap: 6px; }
+.alert-row {
+  display: flex; align-items: center; gap: 7px; background: var(--card); border: 2px solid var(--ink);
+  border-radius: 12px; padding: 7px 9px; min-width: 0;
+}
+.alert-row:active { transform: translate(1px, 1px); }
+.alert-row b { flex: 1; min-width: 0; font-family: var(--font-d); font-weight: 700; font-size: 13.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.alert-dot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--ink); flex: none; background: var(--yellow); }
+.alert-dot.expired { background: var(--coral); }
+.alert-dot.low { background: var(--blue); }
+.alert-tag {
+  flex: none; font: 700 10.5px var(--font-d); border: 1.5px solid var(--ink); border-radius: 999px;
+  padding: 2px 8px; line-height: 1.45; white-space: nowrap; background: var(--yellow-soft);
+}
+.alert-tag.expired { background: var(--coral); }
+.alert-tag.expiring { background: var(--yellow); }
+.alert-tag.low { background: var(--blue-soft); }
+.alert-more { font-size: 10.5px; color: var(--ink-2); margin-top: 6px; padding-left: 2px; }
+
+/* 列表底部「还有 N 件」 */
+.more-btn { border-style: solid; background: var(--card); box-shadow: var(--shadow-s); }
+.qty.zero { background: var(--pink-soft); color: #A6442F; }
+.qty.lent { background: var(--lilac-soft); }
+
+/* 物品编辑：到期与补货 */
+.remind-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 9px; }
+.remind-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.remind-field span { font-size: 10.5px; color: var(--ink-2); padding-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.remind-field .input {
+  display: block; width: 100%; min-width: 0; padding: 8px 9px; font-size: 13px; font-family: var(--font-b);
+  font-weight: 700; box-shadow: var(--shadow-s); min-height: 38px; line-height: 1.2;
+}
+.remind-field input[type="date"] { -webkit-appearance: none; appearance: none; }
+.f-hint { font-size: 10.5px; color: var(--ink-3); line-height: 1.5; margin-top: 5px; }
+
+/* 物品编辑：在谁手上 / 借出记录 */
+.loan-box { background: var(--card); border: 2px dashed var(--ink); border-radius: 16px; padding: 9px 10px; }
+.loan-now { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.loan-ico {
+  width: 36px; height: 36px; flex: none; border-radius: 12px; border: 2px solid var(--ink);
+  background: var(--lilac-soft); display: grid; place-items: center;
+}
+.loan-ico .ic { width: 20px; height: 20px; }
+.loan-main { flex: 1; min-width: 0; }
+.loan-main b { display: block; font-family: var(--font-d); font-weight: 700; font-size: 14.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loan-main small { display: block; font-size: 10.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loan-now .btn { flex: none; padding: 7px 11px; font-size: 12.5px; box-shadow: var(--shadow-s); white-space: nowrap; }
+.loan-hist { margin-top: 8px; border-top: 1.5px dashed rgba(59, 46, 42, .25); padding-top: 7px; display: flex; flex-direction: column; gap: 4px; }
+.loan-row { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--ink-2); min-width: 0; }
+.loan-who { font-family: var(--font-d); font-weight: 700; color: var(--ink); flex: none; max-width: 42%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.loan-when { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 关于小格子 */
+.about-card { display: flex; align-items: center; gap: 11px; background: var(--yellow-soft); border: 2px solid var(--ink); border-radius: 16px; padding: 10px 12px; box-shadow: var(--shadow-s); }
+.about-mascot { width: 46px; height: 46px; flex: none; transform: rotate(-4deg); }
+.about-card b { display: block; font-family: var(--font-d); font-weight: 700; font-size: 16px; line-height: 1.3; }
+.about-card small { display: block; font-size: 10.5px; color: var(--ink-2); margin-top: 1px; }
+.about-rows { margin-top: 10px; display: flex; flex-direction: column; gap: 7px; }
+.about-rows > div { display: flex; align-items: baseline; gap: 8px; font-size: 12px; min-width: 0; }
+.about-rows span { flex: none; color: var(--ink-2); width: 58px; }
+.about-rows b { flex: 1; min-width: 0; font-family: var(--font-d); font-weight: 700; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.about-msg { font-size: 11.5px; color: var(--ink-2); line-height: 1.6; margin-top: 8px; min-height: 1.1em; overflow-wrap: anywhere; }
+.about-msg b { color: var(--ink); }
+.about-msg .mini-link { font-size: 12px; }
+
+/* 备份页安装包提示 */
+.native-note { margin-top: 9px; background: var(--blue-soft); border: 2px dashed var(--ink); border-radius: 12px; padding: 7px 10px; font-size: 11.5px; line-height: 1.55; color: var(--ink); }

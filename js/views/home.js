@@ -1,10 +1,12 @@
-// 首页：搜索入口 + 分类筛选 + 储物区卡片墙
+// 首页：搜索入口 + 提醒 + 分类筛选 + 储物区卡片墙
 import { allData, groupBy, getCategories } from '../repo.js';
-import { getMeta } from '../db.js';
+import { getMeta, setMeta } from '../db.js';
+import { collectAlerts } from '../remind.js';
 import { esc } from '../util.js';
 import { icon, tabbar, blobUrl } from '../ui.js';
 
 const BUB_COLORS = ['var(--yellow)', 'var(--mint)', 'var(--pink)', 'var(--blue)', 'var(--lilac)', 'var(--coral)'];
+const BACKUP_WEEK = 7 * 864e5;
 
 export async function render(ctx) {
   const data = await allData();
@@ -12,6 +14,7 @@ export async function render(ctx) {
   const demo = await getMeta('demo', false);
   const lastBackup = await getMeta('lastBackup', null);
   const cat = ctx.query.get('cat') || '';
+  const now = Date.now();
   const photosByArea = groupBy(data.photos, 'areaId');
   const boxesByArea = groupBy(data.boxes, 'areaId');
   const itemsByBox = groupBy(data.items, 'boxId');
@@ -33,7 +36,7 @@ export async function render(ctx) {
     <a class="area-card" href="#/area/${a.id}" data-area-card>
       <div class="area-thumb">
         ${a.cover
-          ? `<img src="${blobUrl(a.cover.blob)}" alt="${esc(a.name)} 的照片" draggable="false">`
+          ? `<img src="${blobUrl(a.cover.blob)}" alt="${esc(a.name)} 的照片" loading="lazy" decoding="async" draggable="false">`
           : `<svg viewBox="0 0 400 280" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><use href="#illus-empty"></use></svg>`}
         <span class="count-bub" style="background:${BUB_COLORS[i % BUB_COLORS.length]}">${a.itemCount}</span>
       </div>
@@ -69,16 +72,42 @@ export async function render(ctx) {
     grid = `<div class="area-grid">${cards}${cat ? '' : addCard}</div>`;
   }
 
+  /* 到期 / 补货提醒：有自己的数据时才显示 */
+  const alerts = demo ? [] : collectAlerts(data.items);
+  let alertsHTML = '';
+  if (alerts.length) {
+    const top = alerts.slice(0, 4);
+    alertsHTML = `<div class="alert-panel" id="homeAlerts">
+      <div class="sec-title-row"><h3>该留意</h3><span class="mini-count">${alerts.length} 件</span></div>
+      <div class="alert-list">${top.map((a) => `<a class="alert-row" href="#/item/${a.item.id}">
+        <i class="alert-dot ${a.kind}"></i>
+        <b>${esc(a.item.name)}</b>
+        <span class="alert-tag ${a.kind}">${esc(a.label)}</span>
+      </a>`).join('')}</div>
+      ${alerts.length > top.length ? `<div class="alert-more">还有 ${alerts.length - top.length} 件也要留意</div>` : ''}
+    </div>`;
+  }
+
+  /* 首页提示条：示例 → 备份提醒（一天最多出现一次）→ 安装引导 */
   let tip = '';
+  const backupOverdue = areas.length > 0 && !demo && (!lastBackup || now - lastBackup > BACKUP_WEEK);
+  let showBackupNudge = false;
+  if (backupOverdue) {
+    const nudgeAt = await getMeta('backupNudgeAt', 0);
+    if (now - (nudgeAt || 0) > 864e5) {
+      showBackupNudge = true;
+      try { await setMeta('backupNudgeAt', now); } catch (e) { /* ignore */ }
+    }
+  }
   if (demo) {
     tip = `<a class="home-tip" href="#/me" data-tip="demo">${icon('sparkle')}<span><b>这是示例柜子</b>，随便逛、随便改。想记录自己的东西，去「我的 → 清空所有数据」清掉就行。</span></a>`;
+  } else if (showBackupNudge) {
+    const days = lastBackup ? Math.floor((now - lastBackup) / 864e5) : null;
+    tip = `<a class="home-tip backup-tip" href="#/me/backup" data-tip="backup">${icon('download')}<span>${days ? `<b>上次备份是 ${days} 天前</b>，换手机前记得导出一份。` : '<b>还没备份过</b>：数据只在手机里，点这里导出一份，换手机也不丢。'}</span></a>`;
   } else if (ctx.install.state().canPrompt) {
     tip = `<button class="home-tip" type="button" data-install>${icon('install')}<span><b>装到桌面</b>：点一下，以后就像 App 一样从桌面图标打开。</span></button>`;
   } else if (!ctx.install.state().installed && !ctx.install.state().canPrompt) {
     tip = `<button class="home-tip" type="button" data-install>${icon('install')}<span><b>把「小格子」装到桌面</b>：点这里看怎么像 App 一样打开。</span></button>`;
-  } else if (areas.length >= 1 && (!lastBackup || Date.now() - lastBackup > 7 * 864e5)) {
-    const days = lastBackup ? Math.floor((Date.now() - lastBackup) / 864e5) : null;
-    tip = `<a class="home-tip" href="#/me/backup">${icon('download')}<span>${days ? `上次备份是 ${days} 天前` : '还没备份过'}，换手机前记得导出一份。</span></a>`;
   }
 
   const html = `
@@ -100,6 +129,8 @@ export async function render(ctx) {
       <a class="chip ${!cat ? 'on' : ''}" href="#/home">全部</a>
       ${categories.map((c) => `<a class="chip ${cat === c ? 'on' : ''}" href="#/home?cat=${encodeURIComponent(c)}">${esc(c)}</a>`).join('')}
     </div>` : ''}
+
+    ${alertsHTML}
 
     <div class="sec-head">
       <h3>我的储物区 <em>${cat ? shown.length + '/' + areas.length : areas.length}</em></h3>

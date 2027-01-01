@@ -33,18 +33,30 @@ export async function render(ctx) {
 
   const items = data.items.filter((i) => i.boxId === boxId);
 
-  const cards = items.map((it) => {
+  // 东西多的时候一次只画 30 件，底部「还有 N 件」继续加载，避免长列表卡顿
+  const PAGE = 30;
+  let shown = Math.min(PAGE, items.length);
+
+  const cardHTML = (it) => {
     const tags = (it.tags || []).slice(0, 4);
+    const holder = it.holder ? `借给 ${it.holder}` : '';
+    const sub = [holder, it.category, it.note].filter(Boolean).join(' · ');
+    const qtyText = it.qty > 0 ? `${it.qty}${it.unit}` : '用完';
     return `<a class="item-card" href="#/item/${it.id}">
       ${stickerFor(it.category)}
       <span class="item-main">
-        <span class="item-title"><b>${esc(it.name)}</b><i class="qty">${it.qty}${esc(it.unit)}</i></span>
-        <small>${esc(it.category)}${it.note ? ` · ${esc(it.note)}` : ''}</small>
+        <span class="item-title"><b>${esc(it.name)}</b><i class="qty${it.qty > 0 ? '' : ' zero'}">${esc(qtyText)}</i>${it.holder ? `<i class="qty lent">借出</i>` : ''}</span>
+        <small>${esc(sub)}</small>
         ${tags.length ? `<span class="tags">${tags.map((t) => `<span># ${esc(t)}</span>`).join('')}</span>` : ''}
       </span>
       ${icon('chev', 'chev')}
     </a>`;
-  }).join('');
+  };
+  const listHTML = () => items.slice(0, shown).map(cardHTML).join('');
+  const moreHTML = () => {
+    const rest = items.length - shown;
+    return rest > 0 ? `<button class="dashed-add more-btn" type="button" data-more>还有 ${rest} 件，点这里显示</button>` : '';
+  };
 
   const hlStyle = coverBoxStyle(box, photo.width, photo.height, 64, 48);
 
@@ -61,7 +73,7 @@ export async function render(ctx) {
 
     <div class="loc-card">
       <span class="loc-thumb">
-        <img src="${blobUrl(photo.blob)}" alt="${esc(area.name)} · ${esc(photo.caption)}" draggable="false">
+        <img src="${blobUrl(photo.blob)}" alt="${esc(area.name)} · ${esc(photo.caption)}" decoding="async" draggable="false">
         <i style="${hlStyle}"></i>
       </span>
       <div class="loc-info">
@@ -77,7 +89,7 @@ export async function render(ctx) {
     </div>
 
     ${items.length
-      ? `<div class="item-list">${cards}</div>`
+      ? `<div class="item-list" id="itemList">${listHTML()}</div><div id="moreWrap">${moreHTML()}</div>`
       : `<div class="empty-box" style="margin-top:0">
           <svg class="mini-mascot" viewBox="0 0 84 84" aria-hidden="true"><use href="#mascot"></use></svg>
           <b>这个格子还空着</b>
@@ -93,6 +105,16 @@ export async function render(ctx) {
     title: box.name,
     mount(root) {
       root.querySelector('[data-back]').addEventListener('click', () => ctx.back('#/home'));
+      const listEl = root.querySelector('#itemList');
+      const moreWrap = root.querySelector('#moreWrap');
+      if (listEl && moreWrap) {
+        moreWrap.addEventListener('click', (e) => {
+          if (!e.target.closest('[data-more]')) return;
+          shown = Math.min(items.length, shown + PAGE);
+          listEl.innerHTML = listHTML();
+          moreWrap.innerHTML = moreHTML();
+        });
+      }
     },
     cleanup() {},
   };

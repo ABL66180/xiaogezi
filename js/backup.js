@@ -48,7 +48,10 @@ export async function buildBackup({ areaIds = null } = {}) {
     });
     json.items.push({
       id: it.id, areaId: it.areaId, boxId: it.boxId, name: it.name, category: it.category,
-      note: it.note || '', qty: it.qty || 1, unit: it.unit || '个', tags: it.tags || [],
+      note: it.note || '', qty: it.qty == null ? 1 : it.qty, unit: it.unit || '个', tags: it.tags || [],
+      expire: it.expire || '', low: it.low == null ? null : it.low,
+      loans: (it.loans || []).map((l) => ({ who: l.who, outAt: l.outAt, backAt: l.backAt || null })),
+      holder: it.holder || '',
       createdAt: it.createdAt, updatedAt: it.updatedAt, photos: ip,
     });
   }
@@ -151,14 +154,28 @@ export async function importBackup(file, mode = 'merge') {
       const blob = blobOf(ph.file);
       if (blob) ip.push({ id: uid('ip'), blob, width: +ph.width || 0, height: +ph.height || 0 });
     }
+    const qtyN = Number(it.qty);
+    const lowN = it.low == null || it.low === '' ? null : Number(it.low);
+    const loans = [];
+    for (const l of (Array.isArray(it.loans) ? it.loans.slice(-50) : [])) {
+      if (!l) continue;
+      const who = String(l.who || '').trim().slice(0, 16);
+      if (!who) continue;
+      loans.push({ id: uid('l'), who, outAt: Number(l.outAt) || now, backAt: l.backAt ? Number(l.backAt) : null });
+    }
+    let holder = '';
+    for (let i = loans.length - 1; i >= 0; i--) { if (!loans[i].backAt) { holder = loans[i].who; break; } }
     items.push({
       id: uid('i'), areaId: bx.areaId, boxId: bx.id,
       name: String(it.name || '东西').slice(0, 40) || '东西',
       category: String(it.category || '其他').slice(0, 12) || '其他',
       note: String(it.note || '').slice(0, 300),
-      qty: Math.max(1, Math.round(+it.qty || 1)),
+      qty: clamp(Number.isFinite(qtyN) ? Math.round(qtyN) : 1, 0, 9999),
       unit: String(it.unit || '个').slice(0, 6) || '个',
       tags: Array.isArray(it.tags) ? it.tags.slice(0, 8).map((t) => String(t).slice(0, 12)).filter(Boolean) : [],
+      expire: /^\d{4}-\d{2}-\d{2}$/.test(String(it.expire || '')) ? String(it.expire) : '',
+      low: lowN != null && Number.isFinite(lowN) ? clamp(Math.round(lowN), 0, 9999) : null,
+      loans, holder,
       photos: ip, createdAt: it.createdAt || now, updatedAt: it.updatedAt || now,
     });
   }

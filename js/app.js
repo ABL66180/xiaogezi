@@ -13,6 +13,7 @@ import { render as renderBackup } from './views/backup.js';
 import { render as renderCategories } from './views/categories.js';
 import { render as renderShare } from './views/share.js';
 import { revokeBlobUrls, dropLayers, toast, openSheet, closeSheet, icon } from './ui.js';
+import { APP_VERSION, APP_BUILD, SW_VERSION } from './util.js';
 
 /* ---------------- 安装引导（Android Chrome / Edge） ---------------- */
 const NATIVE = window.__xgNative === true; // 安卓安装包（WebView 壳）里打开
@@ -125,6 +126,54 @@ const installApi = {
   },
 };
 
+/* ---------------- 版本与更新提示 ----------------
+   网页版：页面自带的 SW_VERSION 与线上 sw.js 里的 VERSION 不一致 → 说明有新版本，轻提示刷新。
+   安装包版：资源打包在 APK 里，不自动更新（「关于」里说明怎么升级）。 */
+async function fetchRemoteSWVersion() {
+  if (NATIVE) return '';
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return '';
+    const r = await fetch('./sw.js', { cache: 'no-store' });
+    if (!r.ok) return '';
+    const t = await r.text();
+    const m = /const\s+VERSION\s*=\s*['"]([^'"]+)['"]/.exec(t);
+    return m ? m[1] : '';
+  } catch (e) { return ''; }
+}
+
+let updateToastShown = false;
+
+async function checkUpdate() {
+  if (NATIVE) return { local: SW_VERSION, remote: '', updated: false, native: true };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return { local: SW_VERSION, remote: '', updated: false, offline: true };
+  const remote = await fetchRemoteSWVersion();
+  const updated = !!remote && remote !== SW_VERSION;
+  if (updated) {
+    // 顺手让浏览器去拉一次新的 Service Worker
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+        navigator.serviceWorker.getRegistration().then((reg) => { if (reg && reg.update) reg.update().catch(() => {}); }).catch(() => {});
+      }
+    } catch (e) { /* ignore */ }
+    if (!updateToastShown) {
+      updateToastShown = true;
+      toast('有新版本啦，刷新一下就能用上', '', {
+        action: { label: '刷新', onClick: () => location.reload() },
+        duration: 9000,
+      });
+    }
+  }
+  return { local: SW_VERSION, remote, updated };
+}
+
+const updateApi = {
+  app: APP_VERSION,
+  build: APP_BUILD,
+  local: SW_VERSION,
+  check: checkUpdate,
+  fetchRemote: fetchRemoteSWVersion,
+};
+
 /* ---------------- 路由 ---------------- */
 let renderSeq = 0;
 let currentCleanup = null;
@@ -152,6 +201,7 @@ function makeCtx() {
     back: (fallback) => back(fallback),
     refresh: () => render({ keepScroll: true }),
     install: installApi,
+    update: updateApi,
   };
 }
 
@@ -303,7 +353,15 @@ async function boot() {
     </section>`;
     return;
   }
-  requestPersistence();
+  requestPersistence().then((ok) => {
+    if (ok || NATIVE) return;
+    // 有些浏览器要求用户先点一下页面才允许持久化，首次触摸时再申请一次
+    const retry = () => {
+      window.removeEventListener('pointerdown', retry, true);
+      requestPersistence().catch(() => {});
+    };
+    window.addEventListener('pointerdown', retry, true);
+  }).catch(() => {});
   try {
     // 首个历史记录也带上 #/home，这样一路按返回键回到起点时地址栏与页面一致
     const h0 = location.hash && location.hash !== '#' ? location.hash : '#/home';
@@ -314,8 +372,10 @@ async function boot() {
   window.addEventListener('hashchange', scheduleRender);
   registerSW();
   await render();
+  // 稍等一下再查更新，避免和首屏抢资源
+  setTimeout(() => { checkUpdate().catch(() => {}); }, 1500);
 }
 
-window.__xg = { go, render, install: installApi };
+window.__xg = { go, render, install: installApi, update: updateApi };
 
 boot();

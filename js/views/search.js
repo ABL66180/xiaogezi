@@ -35,6 +35,8 @@ export async function render(ctx) {
   let inputEl = null;
   let clearEl = null;
   let alive = true;
+  const PAGE = 30;
+  let shownCount = PAGE;
 
   function compute() {
     const q = state.q.trim().toLowerCase();
@@ -78,9 +80,12 @@ export async function render(ctx) {
         ${(state.cat || state.tag) ? '<button class="btn" type="button" data-reset-filter>清掉筛选项</button>' : ''}
       </div>`;
     }
-    const cards = list.map((r) => {
+    const visible = list.slice(0, shownCount);
+    const cards = visible.map((r) => {
       const it = r.item;
-      const sub = [it.category, `${it.qty}${it.unit}`, it.note].filter(Boolean).join(' · ');
+      const holder = it.holder ? `借给 ${it.holder}` : '';
+      const qtyText = it.qty > 0 ? `${it.qty}${it.unit}` : '用完';
+      const sub = [holder, it.category, qtyText, it.note].filter(Boolean).join(' · ');
       return `<a class="result-card" href="#/area/${r.area.id}?photo=${r.photo.id}&hl=${r.box.id}">
         ${stickerFor(it.category)}
         <span class="res-main">
@@ -91,11 +96,14 @@ export async function render(ctx) {
         <span class="go-btn">去看看${icon('arrow', '')}</span>
       </a>`;
     }).join('');
-    return `${head}<div class="result-list">${cards}</div>`;
+    const rest = list.length - visible.length;
+    return `${head}<div class="result-list">${cards}</div>${rest > 0
+      ? `<button class="dashed-add more-btn" type="button" data-more>还有 ${rest} 件，点这里显示</button>` : ''}`;
   }
 
-  function updateResults() {
+  function updateResults(resetPage = true) {
     if (!resultsEl) return;
+    if (resetPage) shownCount = PAGE;
     resultsEl.innerHTML = resultHTML();
     const reset = resultsEl.querySelector('[data-reset-filter]');
     if (reset) reset.addEventListener('click', () => {
@@ -185,6 +193,11 @@ export async function render(ctx) {
         el.querySelectorAll('[data-tag]').forEach((x) => x.classList.toggle('on', x === b));
         updateResults(); syncHash();
       }));
+      resultsEl.addEventListener('click', (e) => {
+        if (!e.target.closest('[data-more]')) return;
+        shownCount += PAGE;
+        updateResults(false);
+      });
 
       updateResults();
       requestAnimationFrame(() => {

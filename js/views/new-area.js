@@ -2,7 +2,7 @@
 import { createArea } from '../repo.js';
 import { compressFiles } from '../img.js';
 import { esc } from '../util.js';
-import { icon, mascot, sourceSheet, pickFiles, busy, toast, shake } from '../ui.js';
+import { icon, mascot, sourceSheet, pickFiles, busy, toast, shake, revokeLater } from '../ui.js';
 
 const QUICK_NAMES = ['衣柜', '书柜', '冰箱', '鞋柜', '抽屉', '厨房'];
 const MAX_EXTRA = 4;
@@ -165,6 +165,6 @@ export async function render(ctx) {
         }
       });
     },
-    cleanup() { urls.forEach((x) => URL.revokeObjectURL(x)); urls.length = 0; },
+    cleanup() { revokeLater(urls); urls.length = 0; },
   };
 }

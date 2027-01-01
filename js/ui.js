@@ -18,22 +18,31 @@ export function stickerFor(category) {
   return `<span class="sticker" style="background:${s.bg}">${icon(s.icon, '')}</span>`;
 }
 
-/* ---------- Blob URL 管理（每次渲染前统一回收） ---------- */
+/* ---------- Blob URL 管理（每次渲染前交给定时器延后回收） ----------
+   图片用了 loading="lazy"：切页时旧 DOM 里可能还有正在加载的懒图，
+   立刻 revoke 会让浏览器报 blob ERR_FILE_NOT_FOUND，所以统一延后 1.5 秒再回收 */
+const REVOKE_DELAY = 1500;
 const urls = [];
+export function revokeLater(list) {
+  const arr = Array.from(list || []).filter(Boolean);
+  if (!arr.length) return;
+  setTimeout(() => {
+    for (const u of arr) { try { URL.revokeObjectURL(u); } catch (e) { /* ignore */ } }
+  }, REVOKE_DELAY);
+}
 export function blobUrl(blob) {
   const u = URL.createObjectURL(blob);
   urls.push(u);
   return u;
 }
 export function revokeBlobUrls() {
-  while (urls.length) {
-    try { URL.revokeObjectURL(urls.pop()); } catch (e) { /* ignore */ }
-  }
+  if (!urls.length) return;
+  revokeLater(urls.splice(0));
 }
 
-/* ---------- Toast ---------- */
+/* ---------- Toast（可带一个操作按钮，比如「撤销」） ---------- */
 let toastWrap = null;
-export function toast(msg, type = '') {
+export function toast(msg, type = '', opts = {}) {
   const layers = document.getElementById('layers') || document.body;
   if (!toastWrap || !toastWrap.isConnected) {
     toastWrap = document.createElement('div');
@@ -43,10 +52,33 @@ export function toast(msg, type = '') {
   }
   const el = document.createElement('div');
   el.className = 'toast' + (type ? ' ' + type : '');
-  el.textContent = msg;
+  const action = opts && opts.action;
+  if (action && action.label) {
+    el.classList.add('has-act');
+    const span = document.createElement('span');
+    span.className = 'toast-msg';
+    span.textContent = msg;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-act';
+    btn.textContent = action.label;
+    let used = false;
+    btn.addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (used) return;
+      used = true;
+      el.remove();
+      try { if (typeof action.onClick === 'function') await action.onClick(); } catch (e) { console.error(e); }
+    });
+    el.append(span, btn);
+  } else {
+    el.textContent = msg;
+  }
   toastWrap.appendChild(el);
   while (toastWrap.children.length > 3) toastWrap.firstElementChild.remove();
-  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 220); }, 2300);
+  const ms = (opts && opts.duration) || (action ? 6500 : 2300);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 220); }, ms);
 }
 
 /* ---------- Busy 遮罩 ---------- */

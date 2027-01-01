@@ -1,8 +1,15 @@
-// 物品编辑：名称、分类、数量+单位、标签、备注、特写照片、所在格子
-import { allData, getCategories, saveCategories, saveItem, deleteItem } from '../repo.js';
+// 物品编辑：名称、分类、数量+单位、到期与补货、标签、备注、在谁手上（借出记录）、特写照片、所在格子
+import { allData, getCategories, saveCategories, saveItem, deleteItem, restoreDeleted } from '../repo.js';
 import { compressFiles } from '../img.js';
 import { esc, clamp, catStyle, uid, UNITS, boxColor } from '../util.js';
-import { icon, sourceSheet, busy, toast, confirmSheet, promptSheet, shake, openSheet, closeSheet } from '../ui.js';
+import { icon, sourceSheet, busy, toast, confirmSheet, promptSheet, shake, openSheet, closeSheet, revokeLater } from '../ui.js';
+
+const fmtDay = (ts) => {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+};
 
 export async function render(ctx) {
   const isNew = ctx.seg[1] === 'new' || !ctx.seg[1];
@@ -46,8 +53,23 @@ export async function render(ctx) {
     tags: item ? [...(item.tags || [])] : [],
     note: item ? item.note : '',
     photos: item ? (item.photos || []).map((p) => ({ ...p })) : [],
+    expire: item ? (item.expire || '') : '',
+    low: item && item.low != null ? item.low : null,
+    loans: item && Array.isArray(item.loans) ? item.loans.map((l) => ({ ...l })) : [],
     boxId: box.id,
     oldBoxId: box.id,
+  };
+
+  /* 借出记录：没有未归还的记录 = 本人持有 */
+  const openLoan = () => {
+    for (let i = st.loans.length - 1; i >= 0; i--) {
+      if (st.loans[i] && st.loans[i].who && !st.loans[i].backAt) return st.loans[i];
+    }
+    return null;
+  };
+  const holderOf = () => {
+    const o = openLoan();
+    return o ? o.who : '';
   };
 
   let root = null;
@@ -88,7 +110,7 @@ export async function render(ctx) {
       ? `<div class="hero-dots" id="heroDots">${st.photos.map((_, i) => `<i${i === 0 ? ' class="on"' : ''}></i>`).join('')}</div>`
       : '';
     return `<div class="hero-strip" id="heroStrip">${st.photos.map((p, i) => `<div class="hero-slide">
-        <img src="${u(p.blob)}" alt="特写照 ${i + 1}" draggable="false">
+        <img src="${u(p.blob)}" alt="特写照 ${i + 1}" ${i > 0 ? 'loading="lazy" ' : ''}decoding="async" draggable="false">
         <button class="hero-del" type="button" data-del-photo="${i}" aria-label="删掉这张特写">${icon('x')}</button>
       </div>`).join('')}</div>
       ${dots}
@@ -109,6 +131,84 @@ export async function render(ctx) {
   }
 
   const unitOptions = UNITS.includes(st.unit) ? UNITS : [st.unit, ...UNITS];
+
+  function loanHTML() {
+    const holder = holderOf();
+    const open = openLoan();
+    const hist = st.loans.slice(-3).reverse();
+    return `<div class="loan-now">
+        <span class="loan-ico">${icon('user', '')}</span>
+        <div class="loan-main">
+          <b id="loanHolder">${holder ? `借给 ${esc(holder)}` : '本人持有'}</b>
+          <small>${open ? `借出日期 ${fmtDay(open.outAt)}` : '没有借出，自己收着'}</small>
+        </div>
+        <button class="btn sm${holder ? ' coral' : ' yellow'}" type="button" data-act="loan-edit">${holder ? '归还/变更' : '记一笔借出'}</button>
+      </div>
+      ${hist.length
+        ? `<div class="loan-hist">${hist.map((l) => `<div class="loan-row"><span class="loan-who">${esc(l.who)}</span><span class="loan-when">${fmtDay(l.outAt)} 借出 · ${l.backAt ? fmtDay(l.backAt) + ' 归还' : '未归还'}</span></div>`).join('')}</div>`
+        : '<p class="f-hint">还没有借出记录；没借出时就是「本人持有」。</p>'}`;
+  }
+
+  function paintLoans() {
+    const el = root.querySelector('#loanBox');
+    if (el) el.innerHTML = loanHTML();
+  }
+
+  function applyLoan(who) {
+    const now = Date.now();
+    const cur = holderOf();
+    if (who === cur) { toast(cur ? `还记着借给 ${cur} 呢` : '现在是本人持有'); return; }
+    const open = openLoan();
+    if (open) open.backAt = now;
+    if (who) st.loans.push({ id: uid('l'), who, outAt: now, backAt: null });
+    st.loans = st.loans.slice(-50);
+    paintLoans();
+    toast(who ? `记好了：借给 ${who}，记得点保存` : '记好了：本人持有，记得点保存', 'ok');
+  }
+
+  function openLoanSheet() {
+    const holder = holderOf();
+    openSheet({
+      title: '在谁手上',
+      body: `<p class="sheet-desc">借给谁就写谁；<b>留空或点「本人持有」</b>表示没有借出，东西还在自己手上。</p>
+        <input class="input big" id="loanWho" type="text" maxlength="16" placeholder="借给谁？留空就是本人持有" value="${esc(holder)}" autocomplete="off" enterkeyhint="done">
+        <div class="quick-chips" style="margin-top:10px">
+          <button type="button" data-loan-chip="">本人持有</button>
+          <button type="button" data-loan-chip="朋友">朋友</button>
+          <button type="button" data-loan-chip="同事">同事</button>
+          <button type="button" data-loan-chip="家人">家人</button>
+        </div>
+        <div class="sheet-actions">
+          <button class="btn" type="button" data-loan-cancel>取消</button>
+          <button class="btn yellow" type="button" data-loan-save>${icon('check')}记下来</button>
+        </div>`,
+      onMount(sheet) {
+        const input = sheet.querySelector('#loanWho');
+        const save = () => {
+          const who = input.value.trim().slice(0, 16);
+          closeSheet();
+          applyLoan(who);
+        };
+        sheet.querySelectorAll('[data-loan-chip]').forEach((b) => b.addEventListener('click', () => {
+          input.value = b.dataset.loanChip;
+          try { input.focus(); } catch (e) { /* ignore */ }
+        }));
+        sheet.querySelector('[data-loan-cancel]').addEventListener('click', () => closeSheet());
+        sheet.querySelector('[data-loan-save]').addEventListener('click', save);
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+        setTimeout(() => { try { input.focus(); input.select(); } catch (e) { /* ignore */ } }, 120);
+      },
+    });
+  }
+
+  function readLow() {
+    const el = root.querySelector('#fLow');
+    if (!el) return null;
+    const raw = String(el.value).trim();
+    if (!raw) return null;
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) ? clamp(n, 0, 9999) : null;
+  }
 
   const html = `
   <section class="page has-bottombar s-item">
@@ -137,17 +237,25 @@ export async function render(ctx) {
       </div>
 
       <div class="f-block">
-        <div class="f-label"><b>有多少</b><i>点 ± 调数量</i></div>
+        <div class="f-label"><b>有多少</b><i>点 ± 调数量，长按 ± 直接输入</i></div>
         <div class="qty-row">
           <div class="stepper">
             <button type="button" data-step="-1" aria-label="减一个">−</button>
-            <input id="fQty" type="number" inputmode="numeric" min="1" max="9999" step="1" value="${st.qty}" aria-label="数量">
+            <input id="fQty" type="number" inputmode="numeric" min="0" max="9999" step="1" value="${st.qty}" aria-label="数量">
             <button type="button" data-step="1" aria-label="加一个">+</button>
           </div>
           <select class="unit-select" id="fUnit" aria-label="单位">
             ${unitOptions.map((x) => `<option value="${esc(x)}"${x === st.unit ? ' selected' : ''}>${esc(x)}</option>`).join('')}
           </select>
-          <span class="qty-hint" id="qtyHint">${st.qty > 1 ? `一共 ${st.qty}${esc(st.unit)}` : '点 ± 调数量'}</span>
+          <span class="qty-hint" id="qtyHint">${st.qty <= 0 ? '已经用完啦，首页会提醒补货' : st.qty > 1 ? `一共 ${st.qty}${esc(st.unit)}` : '点 ± 调数量'}</span>
+        </div>
+      </div>
+
+      <div class="f-block">
+        <div class="f-label"><b>到期与补货</b><i>可选，填了首页会提醒</i></div>
+        <div class="remind-row">
+          <label class="remind-field"><span>到期日</span><input class="input" id="fExpire" type="date" value="${esc(st.expire)}"></label>
+          <label class="remind-field"><span>数量 ≤ 时提醒补货</span><input class="input" id="fLow" type="number" inputmode="numeric" min="0" max="9999" step="1" placeholder="比如 1" value="${st.low == null ? '' : st.low}"></label>
         </div>
       </div>
 
@@ -159,6 +267,11 @@ export async function render(ctx) {
       <div class="f-block">
         <label class="f-label" for="fNote"><b>备注</b><i>可选</i></label>
         <textarea class="input note-box" id="fNote" maxlength="200" placeholder="比如：保质期到月底、借给朋友了…" rows="3">${esc(st.note)}</textarea>
+      </div>
+
+      <div class="f-block">
+        <div class="f-label"><b>在谁手上</b><i>没借出就是本人持有</i></div>
+        <div class="loan-box" id="loanBox">${loanHTML()}</div>
       </div>
 
       <div class="f-block">
@@ -207,16 +320,21 @@ export async function render(ctx) {
     const inp = root.querySelector('#fQty');
     let n = parseInt(inp.value, 10);
     if (!Number.isFinite(n)) n = 1;
-    n = clamp(n, 1, 9999);
+    n = clamp(n, 0, 9999);
     return n;
   }
 
   function syncQty(n, writeBack = false) {
-    st.qty = clamp(n, 1, 9999);
+    st.qty = clamp(n, 0, 9999);
     const inp = root.querySelector('#fQty');
     if (inp && writeBack) inp.value = String(st.qty);
     const hint = root.querySelector('#qtyHint');
-    if (hint) hint.textContent = st.qty > 1 ? `一共 ${st.qty}${root.querySelector('#fUnit') ? root.querySelector('#fUnit').value : st.unit}` : '点 ± 调数量';
+    if (hint) {
+      const unitEl = root.querySelector('#fUnit');
+      const unit = unitEl ? unitEl.value : st.unit;
+      hint.textContent = st.qty <= 0 ? '已经用完啦，首页会提醒补货' : st.qty > 1 ? `一共 ${st.qty}${unit}` : '点 ± 调数量';
+    }
+    return st.qty;
   }
 
   function updateLoc() {
@@ -280,7 +398,7 @@ export async function render(ctx) {
     if (!p) return;
     st.photos.splice(i, 1);
     const url = urlCache.get(p.blob);
-    if (url) { URL.revokeObjectURL(url); urlCache.delete(p.blob); }
+    if (url) { revokeLater([url]); urlCache.delete(p.blob); }
     paintHero();
   }
 
@@ -301,6 +419,9 @@ export async function render(ctx) {
       note: root.querySelector('#fNote').value.trim(),
       tags: st.tags,
       photos: st.photos,
+      expire: (root.querySelector('#fExpire') || {}).value || '',
+      low: readLow(),
+      loans: st.loans,
     };
     try {
       await saveItem(payload);
@@ -318,14 +439,23 @@ export async function render(ctx) {
     if (!item) return;
     const yes = await confirmSheet({
       title: `把「${item.name}」拿走？`,
-      message: `会从「${bi && bi.box ? bi.box.name : '格子'}」里删掉这件东西，不能撤销。`,
+      message: `会从「${bi && bi.box ? bi.box.name : '格子'}」里删掉这件东西；删掉后马上点「撤销」还能找回。`,
       okText: '删掉', danger: true,
     });
     if (!yes) return;
-    await deleteItem(item.id);
+    const snap = await deleteItem(item.id);
     const backBox = st.boxId;
     ctx.go('#/box/' + backBox, { replace: true });
-    toast('删掉了');
+    toast(`已删掉「${item.name}」`, '', {
+      action: {
+        label: '撤销',
+        onClick: async () => {
+          await restoreDeleted(snap);
+          ctx.refresh();
+          toast('找回来了', 'ok');
+        },
+      },
+    });
   }
 
   async function handleAct(act) {
@@ -356,6 +486,7 @@ export async function render(ctx) {
       return;
     }
     if (act === 'pick-box') { openBoxPicker(); return; }
+    if (act === 'loan-edit') { openLoanSheet(); return; }
     if (act === 'save') { save(); return; }
     if (act === 'delete') { del(); return; }
   }
@@ -383,24 +514,48 @@ export async function render(ctx) {
         const delTag = e.target.closest('[data-del-tag]');
         if (delTag) { st.tags.splice(Number(delTag.dataset.delTag), 1); paintTags(); return; }
         const step = e.target.closest('[data-step]');
-        if (step) { syncQty(readQty() + Number(step.dataset.step), true); return; }
+        if (step) {
+          // 长按 ± 之后松手会带出一个 click，这里跳过它（改成直接输入）
+          if (step.dataset.skip === '1') { step.dataset.skip = ''; return; }
+          const was = readQty();
+          const now = syncQty(was + Number(step.dataset.step), true);
+          if (now === 0 && was > 0) toast('用完啦～首页会提醒你补货');
+          return;
+        }
       });
       pg.addEventListener('input', (e) => {
         if (e.target && e.target.id === 'fQty') { /* 等失焦/保存时统一 clamp */ }
       });
       pg.addEventListener('change', (e) => {
         if (!e.target) return;
-        if (e.target.id === 'fQty') syncQty(parseInt(e.target.value, 10) || 1, true);
+        if (e.target.id === 'fQty') { const n = parseInt(e.target.value, 10); syncQty(Number.isFinite(n) ? n : 1, true); }
         if (e.target.id === 'fUnit') { st.unit = e.target.value; syncQty(readQty(), false); }
       });
       const qtyEl = root.querySelector('#fQty');
-      qtyEl.addEventListener('blur', () => syncQty(parseInt(qtyEl.value, 10) || 1, true));
+      const readQtyInput = () => { const n = parseInt(qtyEl.value, 10); return Number.isFinite(n) ? n : 1; };
+      qtyEl.addEventListener('blur', () => syncQty(readQtyInput(), true));
+      qtyEl.addEventListener('click', () => { try { qtyEl.select(); } catch (e) { /* ignore */ } });
+      // 长按 − / + 直接进入输入数量
+      root.querySelectorAll('.stepper [data-step]').forEach((btn) => {
+        let timer = 0;
+        const clear = () => { if (timer) { clearTimeout(timer); timer = 0; } };
+        btn.addEventListener('pointerdown', () => {
+          clear();
+          timer = setTimeout(() => {
+            timer = 0;
+            btn.dataset.skip = '1';
+            try { qtyEl.focus(); qtyEl.select(); } catch (e) { /* ignore */ }
+            toast('直接输数量吧');
+          }, 520);
+        });
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => btn.addEventListener(ev, clear));
+      });
       const form = root.querySelector('#itemForm');
       form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
       root.querySelector('#fName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
     },
     cleanup() {
-      urlCache.forEach((x) => { try { URL.revokeObjectURL(x); } catch (e) { /* ignore */ } });
+      revokeLater(urlCache.values());
       urlCache.clear();
     },
   };

@@ -1,13 +1,73 @@
-// 我的：数据概览 + 备份恢复 / 分类管理 / 分享接收 / 装到桌面 / 清空
+// 我的：数据概览 + 备份恢复 / 分类管理 / 分享接收 / 关于与更新 / 装到桌面 / 清空
 import { stats, clearAllData } from '../repo.js';
-import { fmtBytes } from '../util.js';
-import { icon, tabbar, toast, confirmSheet } from '../ui.js';
+import { getMeta } from '../db.js';
+import { fmtBytes, esc, stamp, APP_VERSION, APP_BUILD } from '../util.js';
+import { icon, tabbar, toast, confirmSheet, openSheet, closeSheet } from '../ui.js';
 
 export async function render(ctx) {
   const s = await stats();
   const inst = ctx.install.state();
   const installed = inst.installed;
   const native = !!inst.native;
+  const lastBackup = await getMeta('lastBackup', null);
+  const backupDays = lastBackup ? Math.floor((Date.now() - lastBackup) / 864e5) : null;
+  const backupSub = lastBackup
+    ? (backupDays <= 0 ? '上次备份：今天' : `上次备份：${backupDays} 天前`) + ' · 导出 / 导入整份数据'
+    : '还没备份过 · 换手机前建议导出一份';
+
+  async function openAbout() {
+    const persisted = await getMeta('persisted', null);
+    const storeText = native
+      ? '安装包内数据，清理浏览器缓存不影响'
+      : (persisted ? '已开启防清理保护' : '未开启，建议装到桌面后使用');
+    const lastB = await getMeta('lastBackup', null);
+    const backupText = lastB ? stamp(new Date(lastB)).full : '还没备份过';
+    openSheet({
+      title: '关于小格子',
+      body: `<div class="about-card">
+          <svg class="about-mascot" viewBox="0 0 84 84" aria-hidden="true"><use href="#mascot"></use></svg>
+          <div><b>小格子 v${APP_VERSION}</b><small>构建日期：${APP_BUILD} · 本地版</small></div>
+        </div>
+        <div class="about-rows">
+          <div><span>数据保护</span><b>${esc(storeText)}</b></div>
+          <div><span>上次备份</span><b>${esc(backupText)}</b></div>
+          <div><span>数据位置</span><b>只存在这台手机里，不上传云端</b></div>
+        </div>
+        ${native
+          ? '<p class="sheet-desc" style="margin-top:10px">安装包版不会自动更新。以后出了新版本，到发布页下载新的安装包覆盖安装就行，数据会保留。</p>'
+          : '<p class="sheet-desc" style="margin-top:10px">点下面按钮看看网上有没有新版本。</p>'}
+        <button class="btn yellow block" type="button" data-check-update>${icon('download', '')}${native ? '怎么更新' : '检查更新'}</button>
+        <p class="about-msg" id="aboutMsg" role="status"></p>
+        <div class="sheet-actions"><button class="btn" type="button" data-close>关闭</button></div>`,
+      onMount(sheet) {
+        sheet.querySelector('[data-close]').addEventListener('click', () => closeSheet());
+        const msg = sheet.querySelector('#aboutMsg');
+        const btn = sheet.querySelector('[data-check-update]');
+        btn.addEventListener('click', async () => {
+          if (native) {
+            msg.textContent = `当前是安装包 v${APP_VERSION}（${APP_BUILD}）。新版本请到 GitHub 发布页下载安装包，覆盖安装即可，数据会保留。`;
+            return;
+          }
+          btn.disabled = true;
+          msg.textContent = '正在检查…';
+          try {
+            const r = await ctx.update.check();
+            if (!r.remote) msg.textContent = '现在连不上网，等联网后再试试。';
+            else if (r.updated) {
+              msg.innerHTML = `发现新版本 <b>${esc(r.remote)}</b>，<button class="mini-link" type="button" data-reload>点这里刷新使用新版</button>`;
+              const rl = msg.querySelector('[data-reload]');
+              if (rl) rl.addEventListener('click', () => location.reload());
+            } else {
+              msg.textContent = `已经是最新版本 v${APP_VERSION}。`;
+            }
+          } catch (e) {
+            msg.textContent = '检查没成功，等会儿再试一次。';
+          }
+          btn.disabled = false;
+        });
+      },
+    });
+  }
 
   const html = `
   <section class="page tabbed s-me">
@@ -41,7 +101,7 @@ export async function render(ctx) {
       </button>`}
       <a class="me-row" href="#/me/backup">
         <span class="sticker" style="background:var(--yellow-soft);transform:rotate(-2deg)">${icon('download', '')}</span>
-        <span class="me-row-main"><b>备份与恢复</b><small>导出 / 导入整份数据，换手机不丢</small></span>
+        <span class="me-row-main"><b>备份与恢复</b><small>${esc(backupSub)}</small></span>
         ${icon('chev', 'chev')}
       </a>
       <a class="me-row" href="#/me/categories">
@@ -59,6 +119,11 @@ export async function render(ctx) {
         <span class="me-row-main"><b>接收别人的储物柜</b><small>导入朋友发来的分享包，收进自己这里</small></span>
         ${icon('chev', 'chev')}
       </a>
+      <button class="me-row" type="button" data-about>
+        <span class="sticker" style="background:var(--yellow-soft);transform:rotate(2deg)">${icon('sparkle', '')}</span>
+        <span class="me-row-main"><b>关于小格子</b><small>版本 v${APP_VERSION} · 构建 ${APP_BUILD} · 检查更新</small></span>
+        ${icon('chev', 'chev')}
+      </button>
       <button class="me-row danger" type="button" data-clear>
         <span class="sticker" style="transform:rotate(-2deg)">${icon('trash', '')}</span>
         <span class="me-row-main"><b>清空所有数据</b><small>删掉这台手机上的全部内容，要再确认一次</small></span>
@@ -66,7 +131,7 @@ export async function render(ctx) {
       </button>
     </div>
 
-    <div class="me-foot">记得偶尔备份一下，换手机才不慌～<div class="ver-line">小格子 v1.0 · 本地版 · 数据不上传</div></div>
+    <div class="me-foot">记得偶尔备份一下，换手机才不慌～<div class="ver-line">小格子 v${APP_VERSION} · 构建 ${APP_BUILD} · 本地版 · 数据不上传</div></div>
     ${tabbar('me')}
   </section>`;
 
@@ -76,6 +141,8 @@ export async function render(ctx) {
     mount(root) {
       const instBtn = root.querySelector('[data-install]');
       if (instBtn) instBtn.addEventListener('click', () => ctx.install.open());
+      const aboutBtn = root.querySelector('[data-about]');
+      if (aboutBtn) aboutBtn.addEventListener('click', () => { openAbout().catch(() => toast('没打开，再点一次')); });
       root.querySelector('[data-clear]').addEventListener('click', async () => {
         const first = await confirmSheet({
           title: '清空所有数据？',

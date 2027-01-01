@@ -66,6 +66,7 @@ export async function render(ctx) {
 
   const last = await getMeta('lastBackup', null);
   const lastText = last ? `上次备份：${stamp(new Date(last)).full}` : '还没备份过';
+  const native = window.__xgNative === true;
 
   const html = `
   <section class="page s-backup">
@@ -83,6 +84,7 @@ export async function render(ctx) {
         <button class="btn coral" type="button" data-act="export">${icon('download', '')}导出备份文件</button>
         <button class="btn" type="button" data-act="share-export">${icon('share', '')}分享给…</button>
       </div>
+      ${native ? '<p class="native-note">安装包版点导出后会弹出系统的「保存到」窗口，选好文件夹（比如「下载」）再点保存，文件就在你选的那个文件夹里。</p>' : ''}
     </div>
 
     <div class="panel">
