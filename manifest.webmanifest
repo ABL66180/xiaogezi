@@ -1,0 +1,20 @@
+{
+  "name": "小格子 · 家里东西放哪儿了",
+  "short_name": "小格子",
+  "description": "拍下柜子，在照片上画格子，把东西一件件放进去；找东西搜一下就知道在哪一格。",
+  "lang": "zh-CN",
+  "id": "./",
+  "start_url": "./index.html?src=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#FFF6E7",
+  "theme_color": "#FFF6E7",
+  "categories": ["productivity", "utilities", "lifestyle"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

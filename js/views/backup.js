@@ -1,0 +1,144 @@
+// 备份与恢复：导出整份备份、导入备份 / 接收别人的分享包
+import { allData } from '../repo.js';
+import { getMeta, setMeta } from '../db.js';
+import { buildBackup, inspectBackup, importBackup, downloadBlob, shareBlob, pickZipFile } from '../backup.js';
+import { stamp } from '../util.js';
+import { icon, busy, toast, openSheet, closeSheet } from '../ui.js';
+
+function chooseImportMode({ nA, nP, nB, nI, existing }) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; closeSheet(); resolve(v); };
+    openSheet({
+      title: '导入这个文件',
+      body: `<p class="sheet-desc">里面有 <b>${nA}</b> 个储物区、<b>${nP}</b> 张照片、<b>${nB}</b> 个格子、<b>${nI}</b> 件东西。</p>
+        <p class="sheet-desc">${existing ? `这台手机里已经有 ${existing} 个储物区了，选一种导入方式：` : '这台手机里还没有储物区，直接导进来就行。'}</p>
+        <div class="sheet-actions stack">
+          <button class="btn yellow" type="button" data-m="merge">${existing ? '合并进来（保留现有的，新增一份）' : '导入'}</button>
+          ${existing ? `<button class="btn danger" type="button" data-m="overwrite">覆盖：先清空这台手机上的数据，再导入</button>` : ''}
+          <button class="btn ghost" type="button" data-m="cancel">取消</button>
+        </div>`,
+      onMount(sheet) {
+        sheet.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => finish(b.dataset.m === 'cancel' ? null : b.dataset.m)));
+      },
+      onClose() { if (!done) { done = true; resolve(null); } },
+    });
+  });
+}
+
+export async function render(ctx) {
+  const s0 = await allData();
+  const existing = s0.areas.length;
+
+  async function runImport() {
+    const file = await pickZipFile();
+    if (!file) return;
+    let info;
+    const check = busy('正在检查文件…');
+    try {
+      info = await inspectBackup(file);
+    } catch (e) {
+      check();
+      toast(e && e.message ? e.message : '这个文件打不开');
+      return;
+    }
+    check();
+    const j = info.json;
+    // 里面一个储物区都没有：直接说清楚，不进入导入方式选择，更不会动现有数据
+    if (!(j.areas || []).length) { toast('这个备份里没有储物区，没东西可以导入'); return; }
+    const mode = await chooseImportMode({
+      nA: (j.areas || []).length, nP: (j.photos || []).length, nB: (j.boxes || []).length, nI: (j.items || []).length,
+      existing,
+    });
+    if (!mode) return;
+    const done = busy(mode === 'overwrite' ? '正在清空并导入…' : '正在导入…');
+    try {
+      const n = await importBackup(file, mode);
+      done();
+      if (mode === 'overwrite') { ctx.go('#/me', { replace: true }); } else { ctx.refresh(); }
+      toast(`导入完成：${n.areas} 个储物区 · ${n.boxes} 个格子 · ${n.items} 件东西`, 'ok');
+    } catch (e) {
+      done();
+      console.error(e);
+      toast('导入失败：' + (e && e.message ? e.message : '文件可能损坏了'));
+    }
+  }
+
+  const last = await getMeta('lastBackup', null);
+  const lastText = last ? `上次备份：${stamp(new Date(last)).full}` : '还没备份过';
+
+  const html = `
+  <section class="page s-backup">
+    <header class="topbar">
+      <button class="icon-btn ghost" type="button" data-back aria-label="返回">${icon('back')}</button>
+      <div class="topbar-title"><h2>备份与恢复</h2><small>换手机、清缓存前记得导出</small></div>
+      <span class="top-spacer"></span>
+    </header>
+
+    <div class="panel">
+      <h3>${icon('download', '')}导出备份</h3>
+      <p>把这台手机上的全部储物区、照片、格子、东西打成一个 zip 文件，存到手机的「下载」里，或者直接发给别人。</p>
+      <p id="lastBackup" style="color:var(--ink);font-weight:700">${lastText}</p>
+      <div class="sheet-btns" style="margin-top:10px">
+        <button class="btn coral" type="button" data-act="export">${icon('download', '')}导出备份文件</button>
+        <button class="btn" type="button" data-act="share-export">${icon('share', '')}分享给…</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>${icon('import', '')}从备份恢复</h3>
+      <p>选一个之前导出的备份文件（.zip）或者朋友发来的分享包，把里面的储物柜导进来。</p>
+      <button class="btn yellow block" type="button" data-act="import">${icon('import', '')}选备份文件导入</button>
+    </div>
+
+    <div class="panel" style="background:var(--blue-soft)">
+      <h3>${icon('sparkle', '')}小说明</h3>
+      <p>备份文件只保存在你选择的位置（下载目录 / 分享给谁），全程不经过任何服务器。</p>
+      <p>换了新手机：先装好小格子，再把备份文件发过去，在这里点「选备份文件导入」就能接上。</p>
+    </div>
+    <div class="me-foot">${existing ? `当前有 ${existing} 个储物区` : '现在还没有数据可以备份'}</div>
+  </section>`;
+
+  async function doExport(share) {
+    const done = busy('正在打包备份…');
+    try {
+      const { blob, filename, counts } = await buildBackup();
+      done();
+      if (share) {
+        const ok = await shareBlob(blob, filename, '小格子备份');
+        if (!ok) {
+          downloadBlob(blob, filename);
+          toast('这个浏览器不能直接分享文件，已经存到下载目录');
+        } else {
+          toast('已打开分享面板', 'ok');
+        }
+      } else {
+        downloadBlob(blob, filename);
+        toast(`已导出：${counts.areas} 个储物区 · ${counts.items} 件东西`, 'ok');
+      }
+      await setMeta('lastBackup', Date.now());
+      const el = document.getElementById('lastBackup');
+      if (el) el.textContent = `上次备份：${stamp(new Date()).full}`;
+    } catch (e) {
+      done();
+      console.error(e);
+      toast('导出失败：' + (e && e.message ? e.message : '再试一次'));
+    }
+  }
+
+  return {
+    html,
+    title: '备份与恢复',
+    mount(root) {
+      root.querySelector('[data-back]').addEventListener('click', () => ctx.back('#/me'));
+      root.querySelector('[data-act="export"]').addEventListener('click', () => doExport(false));
+      root.querySelector('[data-act="share-export"]').addEventListener('click', () => doExport(true));
+      root.querySelector('[data-act="import"]').addEventListener('click', runImport);
+      if (ctx.query.get('receive') === '1') {
+        try { history.replaceState(history.state || { xg: 1 }, '', '#/me/backup'); } catch (e) { /* ignore */ }
+        setTimeout(() => { runImport(); }, 80);
+      }
+    },
+    cleanup() {},
+  };
+}
