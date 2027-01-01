@@ -789,6 +789,7 @@ textarea.input { resize: none; font-weight: 400; font-size: 13px; font-family: i
 .guide-step .ic { display: inline-block; vertical-align: -3px; width: 15px; height: 15px; stroke-width: 2.6; }
 .guide-note { margin-top: 12px; background: var(--yellow-soft); border: 2px dashed var(--ink); border-radius: 14px; padding: 9px 12px; font-size: 12px; line-height: 1.65; color: var(--ink-2); }
 .guide-note b { color: var(--ink); }
+.guide-apk { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; font-size: 13px; padding: 11px 12px; text-decoration: none; }
 .panel h3 .ic { width: 18px; height: 18px; }
 .cat-row .mini-icon { overflow: hidden; }
 .panel .btn .ic, .sheet-actions .btn .ic { width: 18px; height: 18px; }

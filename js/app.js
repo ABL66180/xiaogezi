@@ -64,6 +64,7 @@ function openInstallGuide(opts = {}) {
     body: `<p class="sheet-desc">${desc}</p>
       <div class="guide-steps">${steps}</div>
       ${note}
+      <a class="btn block guide-apk" href="https://github.com/ABL66180/xiaogezi/releases/latest/download/xiaogezi.apk" rel="noopener">${icon('download', '')}装不上？下载安卓安装包（APK）</a>
       <div class="sheet-actions"><button class="btn coral" type="button" data-close>知道啦</button></div>`,
     onMount(sheet) {
       sheet.querySelector('[data-close]').addEventListener('click', () => closeSheet());
