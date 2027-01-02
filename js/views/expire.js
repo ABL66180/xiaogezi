@@ -1,43 +1,13 @@
 // 到期表：所有填了到期日的物品，按到期时间从近到远排好
 import { allData } from '../repo.js';
 import { expireList, EXPIRE_SOON_DAYS } from '../remind.js';
-import { esc } from '../util.js';
 import { icon } from '../ui.js';
-
-const parseYmd = (str) => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || ''));
-  return m ? { y: +m[1], mo: +m[2], d: +m[3] } : null;
-};
+import { attachExpireLoc, expireRowHTML } from '../expire-rows.js';
 
 export async function render(ctx) {
   const data = await allData();
   const { rows, counts } = expireList(data.items);
-  const boxMap = new Map(data.boxes.map((b) => [b.id, b]));
-  const photoMap = new Map(data.photos.map((p) => [p.id, p]));
-  const areaMap = new Map(data.areas.map((a) => [a.id, a]));
-
-  for (const r of rows) {
-    const box = boxMap.get(r.item.boxId) || null;
-    const photo = box ? photoMap.get(box.photoId) || null : null;
-    const area = box ? areaMap.get(box.areaId) || null : null;
-    r.loc = area && photo && box ? `${area.name} › ${photo.caption || '照片'} › ${box.name}` : '';
-  }
-
-  const clsOf = (days) => (days < 0 ? 'expired' : days <= EXPIRE_SOON_DAYS ? 'soon' : 'later');
-  const rowHTML = (r) => {
-    const cls = clsOf(r.days);
-    const tag = r.days < 0 ? `已过期 ${-r.days} 天` : r.days === 0 ? '今天到期' : `还有 ${r.days} 天`;
-    const ymd = parseYmd(r.date) || { mo: 0, d: 0 };
-    return `<a class="expire-row" href="#/item/${esc(r.item.id)}">
-      <span class="expire-day ${cls}"><b>${ymd.mo}月</b><i>${ymd.d}</i></span>
-      <span class="trash-main">
-        <b>${esc(r.item.name)}</b>
-        <small>${esc(r.loc || '原来的格子已经不在了')}</small>
-      </span>
-      <span class="expire-tag ${cls}">${tag}</span>
-      ${icon('chev', 'expire-go')}
-    </a>`;
-  };
+  attachExpireLoc(rows, data);
 
   const groups = [
     { cls: 'expired', title: '已过期', n: counts.expired, hit: (d) => d < 0 },
@@ -48,7 +18,7 @@ export async function render(ctx) {
     if (!list.length) return '';
     return `<div class="expire-group">
       <div class="expire-group-head"><span class="expire-dot ${g.cls}"></span><b>${g.title}</b><span class="expire-cnt">${g.n} 件</span></div>
-      <div class="expire-list">${list.map(rowHTML).join('')}</div>
+      <div class="expire-list">${list.map(expireRowHTML).join('')}</div>
     </div>`;
   }).join('');
 

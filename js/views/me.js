@@ -19,13 +19,13 @@ export async function render(ctx) {
     ? (backupDays <= 0 ? '上次备份：今天' : `上次备份：${backupDays} 天前`) + ' · 导出 / 导入整份数据'
     : '还没备份过 · 换手机前建议导出一份';
 
-  /* 借出去还没归还的：有才在列表里出现入口 */
+  /* 借出去还没归还的：入口固定显示，没有借出时也能点进去看空态说明 */
   const outLoans = [];
   for (const it of data.items) {
     const open = openLoanOf(it);
     if (open) outLoans.push({ name: it.name, who: String(open.who || ''), days: loanDays(open) });
   }
-  let loanSub = '';
+  let loanSub = '还没有借出去的东西 · 在物品页记一笔借出，借出去的都会列在这里';
   if (outLoans.length) {
     const m = new Map();
     for (const l of outLoans) m.set(l.who, (m.get(l.who) || 0) + 1);
@@ -34,9 +34,12 @@ export async function render(ctx) {
       + ` · 最久 ${outLoans.reduce((mx, l) => Math.max(mx, l.days), 0)} 天`;
   }
 
-  /* 可整理的旧照片（长边超过当前规格）：有才出现入口 */
+  /* 可整理的旧照片（长边超过当前规格）：入口固定显示，没有需要整理的照片时点进去有说明 */
   const slimCands = slimCandidates(data);
   const slimEst = estimateSlim(slimCands);
+  const slimSub = slimCands.length
+    ? `长边超过规格的旧照片可以压一压，约省 ${fmtBytes(slimEst.save)}`
+    : '没有需要整理的旧照片 · 只处理长边超过规格的照片';
 
   const preImportRow = await getMeta('preImport', null);
   const preSlimRow = await getMeta('preSlim', null);
@@ -141,16 +144,16 @@ export async function render(ctx) {
         <span class="me-row-main"><b>最近删除${s.trashCount ? `（${s.trashCount}）` : ''}</b><small>${s.trashCount ? `误删的东西保留 7 天，点这里找回 · 约 ${fmtBytes(s.trashBytes)}` : '误删的东西会在这里保留 7 天，可以随时找回'}</small></span>
         ${icon('chev', 'chev')}
       </a>
-      ${outLoans.length ? `<a class="me-row" href="#/me/loans">
+      <a class="me-row" href="#/me/loans">
         <span class="sticker" style="background:var(--lilac-soft);transform:rotate(-2deg)">${icon('user', '')}</span>
-        <span class="me-row-main"><b>借出的东西（${outLoans.length}）</b><small>${esc(loanSub)}</small></span>
+        <span class="me-row-main"><b>借出的东西${outLoans.length ? `（${outLoans.length}）` : ''}</b><small>${esc(loanSub)}</small></span>
         ${icon('chev', 'chev')}
-      </a>` : ''}
-      ${slimCands.length ? `<a class="me-row" href="#/me/slim">
+      </a>
+      <a class="me-row" href="#/me/slim">
         <span class="sticker" style="background:var(--mint-soft);transform:rotate(2deg)">${icon('image', '')}</span>
-        <span class="me-row-main"><b>整理旧照片（${slimCands.length}）</b><small>长边超过规格的旧照片可以压一压，约省 ${fmtBytes(slimEst.save)}</small></span>
+        <span class="me-row-main"><b>整理旧照片${slimCands.length ? `（${slimCands.length}）` : ''}</b><small>${esc(slimSub)}</small></span>
         ${icon('chev', 'chev')}
-      </a>` : ''}
+      </a>
       <a class="me-row" href="#/me/categories">
         <span class="sticker" style="background:var(--mint-soft);transform:rotate(2deg)">${icon('tag', '')}</span>
         <span class="me-row-main"><b>分类管理</b><small>增删改分类，加东西时同步生效</small></span>
