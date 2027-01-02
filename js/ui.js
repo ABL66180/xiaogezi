@@ -264,6 +264,7 @@ export function pickFiles(kind = 'gal', multiple = false) {
 export function tabbar(active) {
   return `<nav class="tabbar" aria-label="主导航">
     <a class="tab ${active === 'home' ? 'on' : ''}" href="#/home">${icon('home')}<span>首页</span></a>
+    <a class="tab ${active === 'expire' ? 'on' : ''}" href="#/expire">${icon('cal')}<span>到期表</span></a>
     <a class="tab tab-add" href="#/new" aria-label="新建储物区"><span class="fab">${icon('plus')}</span></a>
     <a class="tab ${active === 'me' ? 'on' : ''}" href="#/me">${icon('user')}<span>我的</span></a>
   </nav>`;

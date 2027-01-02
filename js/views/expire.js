@@ -1,7 +1,7 @@
 // 到期表：所有填了到期日的物品，按到期时间从近到远排好
 import { allData } from '../repo.js';
 import { expireList, EXPIRE_SOON_DAYS } from '../remind.js';
-import { icon } from '../ui.js';
+import { icon, tabbar } from '../ui.js';
 import { attachExpireLoc, expireRowHTML } from '../expire-rows.js';
 
 export async function render(ctx) {
@@ -28,9 +28,9 @@ export async function render(ctx) {
   if (counts.later) noteBits.push(`${counts.later} 件以后到期`);
 
   const html = `
-  <section class="page s-expire">
+  <section class="page tabbed s-expire">
     <header class="topbar">
-      <button class="icon-btn ghost" type="button" data-back aria-label="返回">${icon('back')}</button>
+      <span class="top-spacer"></span>
       <div class="topbar-title"><h2>到期表</h2><small>填了到期日的，按时间从近到远排好</small></div>
       <span class="top-spacer"></span>
     </header>
@@ -45,18 +45,13 @@ export async function render(ctx) {
           <small>在物品页的「到期与补货」里填上到期日（比如药品、调料、电池），这里就会按时间从近到远排好。</small>
           <a class="btn coral" href="#/home">回首页</a>
         </div>`}
+    ${tabbar('expire')}
   </section>`;
 
   return {
     html,
     title: '到期表',
-    mount(root) {
-      const page = root.querySelector('.s-expire');
-      if (!page) return;
-      page.addEventListener('click', (e) => {
-        if (e.target.closest('[data-back]')) ctx.back('#/home');
-      });
-    },
+    mount() {},
     cleanup() {},
   };
 }

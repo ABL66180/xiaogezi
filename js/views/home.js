@@ -1,8 +1,7 @@
 // 首页：搜索入口 + 提醒 + 分类筛选 + 储物区卡片墙
 import { allData, groupBy, getCategories } from '../repo.js';
 import { getMeta, setMeta } from '../db.js';
-import { collectAlerts, expireList } from '../remind.js';
-import { attachExpireLoc, expireRowHTML } from '../expire-rows.js';
+import { collectAlerts } from '../remind.js';
 import { esc } from '../util.js';
 import { icon, tabbar, photoImg } from '../ui.js';
 
@@ -94,19 +93,6 @@ export async function render(ctx) {
     </div>`;
   }
 
-  /* 到期表：固定在首页，不隐藏；按到期时间从近到远列出所有填了到期日的东西 */
-  const exp = expireList(data.items);
-  attachExpireLoc(exp.rows, data);
-  const expirePanel = `<div class="expire-panel" id="expirePanel">
-    <div class="sec-title-row">
-      <h3>到期表</h3>
-      <span class="alert-head-right"><span class="mini-count">${exp.counts.total} 件</span><a class="mini-link expire-link" href="#/expire">按组查看 ›</a></span>
-    </div>
-    ${exp.rows.length
-      ? `<div class="expire-list home-expire-list">${exp.rows.map((r) => expireRowHTML(r)).join('')}</div>`
-      : `<div class="expire-empty" id="expireEmpty"><b>还没有填到期日的东西</b><small>在物品页「到期与补货」里填上到期日，这里会按时间从近到远排好</small></div>`}
-  </div>`;
-
   /* 首页提示条：示例 → 备份提醒（一天最多出现一次）→ 安装引导 */
   let tip = '';
   const backupOverdue = areas.length > 0 && !demo && (!lastBackup || now - lastBackup > BACKUP_WEEK);
@@ -149,7 +135,7 @@ export async function render(ctx) {
       ${categories.map((c) => `<a class="chip ${cat === c ? 'on' : ''}" href="#/home?cat=${encodeURIComponent(c)}">${esc(c)}</a>`).join('')}
     </div>` : ''}
 
-    ${alertsHTML}${expirePanel}
+    ${alertsHTML}
 
     <div class="sec-head">
       <h3>我的储物区 <em>${cat ? shown.length + '/' + areas.length : areas.length}</em></h3>
