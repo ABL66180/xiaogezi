@@ -1,7 +1,7 @@
 // 借出的东西：按人分组列出还没归还的物品，可以一键「已归还」（点错马上能撤销）
 import { allData, returnLoan, undoReturnLoan } from '../repo.js';
 import { openLoanOf, loanDays } from '../remind.js';
-import { esc, catStyle } from '../util.js';
+import { esc, catStyle, failTip } from '../util.js';
 import { icon, toast } from '../ui.js';
 
 const fmtDay = (ts) => {
@@ -123,7 +123,7 @@ export async function render(ctx) {
         } catch (err) {
           btn.disabled = false;
           console.error(err);
-          toast('没记成，再试一次');
+          toast(failTip(err, '没记成，再试一次'));
         }
       });
     },

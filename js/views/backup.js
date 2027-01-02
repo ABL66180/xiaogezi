@@ -1,12 +1,12 @@
 // 备份与恢复：导出整份备份、导入备份 / 接收别人的分享包
-import { allData } from '../repo.js';
+import { allData, stats, checkSpace } from '../repo.js';
 import { getMeta, setMeta } from '../db.js';
 import {
   buildBackup, inspectBackup, importBackup, downloadBlob, shareBlob, pickZipFile,
   getPreImport, clearPreImport, restorePreImport, savePreImport,
 } from '../backup.js';
 import { exportInventory } from '../inventory.js';
-import { stamp, fmtBytes, esc } from '../util.js';
+import { stamp, fmtBytes, esc, failTip } from '../util.js';
 import { icon, busy, toast, openSheet, closeSheet, confirmSheet } from '../ui.js';
 
 function chooseImportMode({ nA, nP, nB, nI, existing }) {
@@ -56,6 +56,23 @@ export async function render(ctx) {
       existing,
     });
     if (!mode) return;
+
+    // 写入前做容量预检：覆盖导入还要额外留出一份「导入前保护备份」，空间不够先提醒
+    let need = 0;
+    try {
+      const cur = await stats();
+      need = Math.ceil(file.size * 1.05 + (mode === 'overwrite' ? cur.bytes * 1.1 : 0) + 128 * 1024);
+    } catch (e) { need = 0; }
+    const room = await checkSpace(need);
+    if (!room.ok) {
+      const goOn = await confirmSheet({
+        title: '手机空间可能不够',
+        message: `这次导入大约需要 ${fmtBytes(room.need)}，现在只剩约 ${fmtBytes(room.free)}。继续可能会中途失败；建议先到「我的」整理旧照片、清空「最近删除」，或把重要数据先导出备份。`,
+        okText: '仍然导入', cancelText: '先不导了', danger: true,
+      });
+      if (!goOn) return;
+    }
+
     const done = busy(mode === 'overwrite' ? '正在备份当前数据并导入…' : '正在导入…');
     try {
       // 覆盖导入会清掉现有数据：动它之前先把当前数据整份存进「导入前保护备份」
@@ -211,7 +228,7 @@ export async function render(ctx) {
           okText: '删掉', danger: true,
         });
         if (!yes) return;
-        try { await clearPreImport(); ctx.refresh(); toast('已删掉这份保护备份', 'ok'); } catch (e) { console.error(e); toast('没删成，再试一次'); }
+        try { await clearPreImport(); ctx.refresh(); toast('已删掉这份保护备份', 'ok'); } catch (e) { console.error(e); toast(failTip(e, '没删成，再试一次')); }
       });
       if (ctx.query.get('receive') === '1') {
         try { history.replaceState(history.state || { xg: 1 }, '', '#/me/backup'); } catch (e) { /* ignore */ }

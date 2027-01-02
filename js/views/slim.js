@@ -1,9 +1,9 @@
 // 整理旧照片：把长边超过当前规格（储物区 1280 / 特写 1080）的旧照片重压、补 320px 缩略图
-import { allData } from '../repo.js';
+import { allData, stats, checkSpace } from '../repo.js';
 import { slimCandidates, estimateSlim, slimOne } from '../slim.js';
 import { savePreSlim, getPreSlim, clearPreSlim, restorePreSlim } from '../backup.js';
 import { IMAGE_LIMITS } from '../img.js';
-import { esc, stamp, fmtBytes } from '../util.js';
+import { esc, stamp, fmtBytes, failTip } from '../util.js';
 import { icon, busy, toast, confirmSheet } from '../ui.js';
 
 export async function render(ctx) {
@@ -93,9 +93,24 @@ export async function render(ctx) {
         stopFlag = false;
         if (startBtn) startBtn.hidden = true;
         if (stopBtn) { stopBtn.hidden = false; stopBtn.disabled = false; }
-        setProg(0, cands.length, '正在备份当前数据…');
+        setProg(0, cands.length, '正在检查手机空间…');
         // 先让进度条画出来、按钮状态生效，再开始干重活
         await new Promise((r) => setTimeout(r, 40));
+        // 整理前要先留一份保护备份，空间不够时先提醒，免得备份中途失败
+        let need = 0;
+        try { need = Math.ceil((await stats()).bytes * 1.1) + 256 * 1024; } catch (e) { need = 0; }
+        const room = await checkSpace(need);
+        if (!alive) return;
+        if (!room.ok) {
+          const goOn = await confirmSheet({
+            title: '手机空间可能不够',
+            message: `整理前要先留一份保护备份，大约需要 ${fmtBytes(room.need)}，现在只剩约 ${fmtBytes(room.free)}。继续可能会备份失败或整理到一半停下；可以先清空「最近删除」、删掉不要的照片，或先导出备份。`,
+            okText: '仍然整理', cancelText: '先不整理了', danger: true,
+          });
+          if (!alive) return;
+          if (!goOn) { running = false; resetBtns(); return; }
+        }
+        setProg(0, cands.length, '正在备份当前数据…');
         let pre = null;
         try { pre = await savePreSlim(); } catch (e) { pre = null; }
         if (!alive) return;
@@ -173,7 +188,7 @@ export async function render(ctx) {
               okText: '删掉', danger: true,
             });
             if (!yes) return;
-            try { await clearPreSlim(); ctx.refresh(); toast('已删掉这份保护备份', 'ok'); } catch (err) { console.error(err); toast('没删成，再试一次'); }
+            try { await clearPreSlim(); ctx.refresh(); toast('已删掉这份保护备份', 'ok'); } catch (err) { console.error(err); toast(failTip(err, '没删成，再试一次')); }
             return;
           }
         }

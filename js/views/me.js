@@ -4,7 +4,7 @@ import { getMeta } from '../db.js';
 import { openLoanOf, loanDays } from '../remind.js';
 import { slimCandidates, estimateSlim } from '../slim.js';
 import { clearRecent } from '../recent.js';
-import { fmtBytes, esc, stamp, APP_VERSION, APP_BUILD } from '../util.js';
+import { fmtBytes, esc, stamp, APP_VERSION, APP_BUILD, failTip } from '../util.js';
 import { icon, tabbar, toast, confirmSheet, openSheet, closeSheet } from '../ui.js';
 
 export async function render(ctx) {
@@ -210,7 +210,13 @@ export async function render(ctx) {
           okText: '确定清空，不后悔', cancelText: '再想想', danger: true,
         });
         if (!second) return;
-        await clearAllData();
+        try {
+          await clearAllData();
+        } catch (e) {
+          console.error(e);
+          toast(failTip(e, '没清成，再试一次'));
+          return;
+        }
         try { clearRecent(); } catch (e) { /* ignore */ }
         ctx.go('#/me', { replace: true });
         toast('清空啦，可以从头开始记录自己的东西了', 'ok');

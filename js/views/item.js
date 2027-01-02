@@ -1,7 +1,7 @@
 // 物品编辑：名称、分类、数量+单位、到期与补货、标签、备注、在谁手上（借出记录）、特写照片、所在格子
 import { allData, getCategories, saveCategories, saveItem, deleteItem, restoreDeleted } from '../repo.js';
 import { compressFiles, IMAGE_LIMITS } from '../img.js';
-import { esc, clamp, catStyle, uid, UNITS, boxColor } from '../util.js';
+import { esc, clamp, catStyle, uid, UNITS, boxColor, failTip } from '../util.js';
 import { icon, sourceSheet, busy, toast, confirmSheet, promptSheet, shake, openSheet, closeSheet, revokeLater } from '../ui.js';
 import { openLightbox } from '../lightbox.js';
 
@@ -447,16 +447,28 @@ export async function render(ctx) {
       okText: '删掉', danger: true,
     });
     if (!yes) return;
-    const snap = await deleteItem(item.id);
+    let snap = null;
+    try {
+      snap = await deleteItem(item.id);
+    } catch (e) {
+      console.error(e);
+      toast(failTip(e, '没删成，再试一次'));
+      return;
+    }
     const backBox = st.boxId;
     ctx.go('#/box/' + backBox, { replace: true });
     toast(`已删掉「${item.name}」`, '', {
       action: {
         label: '撤销',
         onClick: async () => {
-          await restoreDeleted(snap);
-          ctx.refresh();
-          toast('找回来了', 'ok');
+          try {
+            await restoreDeleted(snap);
+            ctx.refresh();
+            toast('找回来了', 'ok');
+          } catch (e) {
+            console.error(e);
+            toast(failTip(e, '没找回来，再试一次'));
+          }
         },
       },
     });
@@ -492,7 +504,7 @@ export async function render(ctx) {
     if (act === 'pick-box') { openBoxPicker(); return; }
     if (act === 'loan-edit') { openLoanSheet(); return; }
     if (act === 'save') { save(); return; }
-    if (act === 'delete') { del(); return; }
+    if (act === 'delete') { await del(); return; }
   }
 
   return {
@@ -505,7 +517,7 @@ export async function render(ctx) {
       bindHeroScroll();
       pg.addEventListener('click', (e) => {
         const actEl = e.target.closest('[data-act]');
-        if (actEl) { handleAct(actEl.dataset.act); return; }
+        if (actEl) { handleAct(actEl.dataset.act).catch((e) => { console.error(e); toast(failTip(e, '没操作成，再试一次')); }); return; }
         const delPhoto = e.target.closest('[data-del-photo]');
         if (delPhoto) { removePhoto(Number(delPhoto.dataset.delPhoto)); return; }
         // 点特写：打开全屏看图弹层（双指缩放 / 双击放大 / 左右滑切图 / 下滑关闭）

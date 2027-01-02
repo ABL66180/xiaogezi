@@ -2,9 +2,9 @@
 
 /* 版本号：APP_VERSION / APP_BUILD 显示在「关于」里；
    SW_VERSION 必须与 sw.js 里的 VERSION 保持一致，网页靠两者比对提示「有新版本」 */
-export const APP_VERSION = '1.5';
-export const APP_BUILD = '2027-01-01';
-export const SW_VERSION = 'xgz-v9';
+export const APP_VERSION = '1.6';
+export const APP_BUILD = '2027-01-02';
+export const SW_VERSION = 'xgz-v10';
 
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39,6 +39,11 @@ export function debounce(fn, ms = 120) {
 }
 
 export function pad2(n) { return String(n).padStart(2, '0'); }
+
+/* 写库失败时的提示：配额不足等已有可行动中文说明的错误直接用原文，其余用兜底文案 */
+export function failTip(e, fallback = '再试一次') {
+  return e && e.quota && e.message ? e.message : fallback;
+}
 
 export function stamp(d = new Date()) {
   return {

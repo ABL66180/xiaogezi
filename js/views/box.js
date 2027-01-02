@@ -1,6 +1,6 @@
 // 格子详情：这个格子里放了什么（列表式）；右上角「选择」进入批量模式：全选 / 移动 / 改分类 / 删掉（可撤销）
 import { allData, deleteItems, moveItems, setItemsCategory, restoreDeleted, getCategories } from '../repo.js';
-import { esc } from '../util.js';
+import { esc, failTip } from '../util.js';
 import { icon, stickerFor, coverBoxStyle, tabbar, photoImg, toast, confirmSheet, busy } from '../ui.js';
 import { bulkBarHTML, pickTargetBox, pickCategory } from '../bulk.js';
 
@@ -208,7 +208,7 @@ export async function render(ctx) {
           });
         } catch (e) {
           console.error(e);
-          toast('没删成，再试一次');
+          toast(failTip(e, '没删成，再试一次'));
         }
       };
 

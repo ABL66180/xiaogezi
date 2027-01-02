@@ -1,7 +1,7 @@
 // 储物区页：多角度照片切换 + 照片上叠格子框 + 画框/调整模式
 import { allData, addPhoto, saveBox, deleteBox, renameArea, deleteArea, restoreDeleted } from '../repo.js';
 import { compressFiles } from '../img.js';
-import { esc, clamp, boxColor, BOX_COLORS, BOX_COLOR_KEYS } from '../util.js';
+import { esc, clamp, boxColor, BOX_COLORS, BOX_COLOR_KEYS, failTip } from '../util.js';
 import { icon, fitAndWatch, decorateBoxes, sourceSheet, busy, toast, confirmSheet, promptSheet, shake, revokeLater } from '../ui.js';
 
 const MIN_SIZE = 0.045;
@@ -552,7 +552,7 @@ export async function render(ctx) {
         toast('格子保存好了', 'ok');
       } catch (e) {
         console.error(e);
-        toast('没保存上，再试一次');
+        toast(failTip(e, '没保存上，再试一次'));
       }
       return;
     }
@@ -649,7 +649,7 @@ export async function render(ctx) {
 
   function onClick(e) {
     const actEl = e.target.closest('[data-act]');
-    if (actEl) { e.preventDefault(); handleAct(actEl.dataset.act); return; }
+    if (actEl) { e.preventDefault(); handleAct(actEl.dataset.act).catch((err) => { console.error(err); toast(failTip(err, '没操作成，再试一次')); }); return; }
     const colorEl = e.target.closest('[data-color]');
     if (colorEl && e.target.closest('#editorCard')) { setEditorColor(colorEl.dataset.color); return; }
     const quickEl = e.target.closest('[data-quick]');
@@ -674,7 +674,7 @@ export async function render(ctx) {
     if (e.target && e.target.id === 'boxName' && e.key === 'Enter') {
       e.preventDefault();
       e.target.blur();
-      handleAct('ed-save');
+      handleAct('ed-save').catch((err) => { console.error(err); toast(failTip(err, '没保存上，再试一次')); });
     }
   }
 

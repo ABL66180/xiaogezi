@@ -161,7 +161,7 @@ export function confirmSheet({ title, message = '', okText = '确定', cancelTex
     const finish = (v) => { if (done) return; done = true; closeSheet(); resolve(v); };
     openSheet({
       title,
-      body: `<p class="sheet-desc">${message}</p>
+      body: `<p class="sheet-desc">${esc(message)}</p>
         <div class="sheet-actions">
           <button class="btn" data-act="cancel" type="button">${esc(cancelText)}</button>
           <button class="btn ${danger ? 'danger solid' : 'coral'}" data-act="ok" type="button">${esc(okText)}</button>

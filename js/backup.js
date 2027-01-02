@@ -1,6 +1,6 @@
 // 备份 / 分享包：打包成 zip、解析导入
 import { db, setMeta, getMeta } from './db.js';
-import { allData, getCategories, saveCategories, clearAllData, invalidateData } from './repo.js';
+import { allData, getCategories, invalidateData } from './repo.js';
 import { makeZip, readZip } from './zip.js';
 import { uid, clamp, stamp, DEFAULT_CATEGORIES } from './util.js';
 
@@ -222,21 +222,35 @@ export async function importBackup(file, mode = 'merge') {
     });
   }
 
-  if (mode === 'overwrite') {
-    // 覆盖导入前刚存进 meta.preImport 的「导入前保护备份」不能被 clearAll 一起清掉
-    const preRow = await db.get('meta', 'preImport');
-    await clearAllData();
-    if (preRow && preRow.value) await db.put('meta', { key: 'preImport', value: preRow.value });
-  }
-  await db.putMany('areas', areas);
-  await db.putMany('photos', photos);
-  await db.putMany('boxes', boxes);
-  await db.putMany('items', items);
+  const backupCats = Array.isArray(json.categories) ? json.categories.slice(0, 200).map((c) => String(c).slice(0, 24)) : [];
+  const finalCats = Array.from(new Set([...beforeCats, ...backupCats]
+    .map((x) => String(x).trim().slice(0, 24)).filter(Boolean))).slice(0, 40);
 
-  const merged = Array.from(new Set([...beforeCats, ...(Array.isArray(json.categories) ? json.categories.slice(0, 200).map((c) => String(c).slice(0, 24)) : [])]));
-  await saveCategories(merged.length ? merged : DEFAULT_CATEGORIES.slice());
-  await setMeta('seeded', true);
-  if (mode === 'overwrite') await setMeta('demo', false);
+  // 两种「保护备份」（导入前 / 整理旧照片前）不能被覆盖导入一起清掉：
+  // 覆盖时只删掉需要重置的 meta 键，保护备份原样留在库里（既省空间，失败时也还在）；
+  // 用掉它们由 restorePreImport / restorePreSlim 在恢复成功后再清除
+  const keepMetaKeys = new Set(['preImport', 'preSlim']);
+  const oldMeta = mode === 'overwrite' ? await db.all('meta') : [];
+
+  // 覆盖清理 + 写入放进同一个多表事务：中途失败（空间不足/中断）整体回滚，
+  // 原来的数据与保护备份都保持原样，不会出现「清空了却只导进一半」
+  await db.tx(['areas', 'photos', 'boxes', 'items', 'meta', 'trash', 'trashData'], (st) => {
+    if (mode === 'overwrite') {
+      st.areas.clear(); st.photos.clear(); st.boxes.clear(); st.items.clear();
+      st.trash.clear(); st.trashData.clear();
+      for (const row of oldMeta) {
+        if (row && row.key && !keepMetaKeys.has(row.key)) st.meta.delete(row.key);
+      }
+      st.meta.put({ key: 'lastBackup', value: null });
+      st.meta.put({ key: 'demo', value: false });
+    }
+    for (const row of areas) st.areas.put(row);
+    for (const row of photos) st.photos.put(row);
+    for (const row of boxes) st.boxes.put(row);
+    for (const row of items) st.items.put(row);
+    st.meta.put({ key: 'categories', value: finalCats.length ? finalCats : DEFAULT_CATEGORIES.slice() });
+    st.meta.put({ key: 'seeded', value: true });
+  });
   invalidateData();
   return { areas: areas.length, photos: photos.length, boxes: boxes.length, items: items.length };
 }
@@ -275,7 +289,7 @@ export async function restorePreImport() {
   const row = await getPreImport();
   if (!row) throw new Error('没有导入前的保护备份了');
   const n = await importBackup(row.blob, 'overwrite');
-  await clearPreImport();
+  try { await clearPreImport(); } catch (e) { console.warn('[backup] 恢复后清理导入前保护备份失败', e); }
   return n;
 }
 
@@ -313,7 +327,7 @@ export async function restorePreSlim() {
   const row = await getPreSlim();
   if (!row) throw new Error('没有整理前的保护备份了');
   const n = await importBackup(row.blob, 'overwrite');
-  await clearPreSlim();
+  try { await clearPreSlim(); } catch (e) { console.warn('[backup] 恢复后清理整理前保护备份失败', e); }
   return n;
 }
 

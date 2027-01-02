@@ -1,6 +1,6 @@
 // 分类管理：增删改分类，数量统计
 import { allData, getCategories, saveCategories, renameCategory } from '../repo.js';
-import { esc } from '../util.js';
+import { esc, failTip } from '../util.js';
 import { icon, stickerFor, toast, confirmSheet, promptSheet, shake } from '../ui.js';
 
 export async function render(ctx) {
@@ -59,11 +59,13 @@ export async function render(ctx) {
         toast(`加上了「${name}」`, 'ok');
       }
 
+      const safeAdd = () => { add().catch((err) => { console.error(err); toast(failTip(err, '没加上，再试一次')); }); };
       root.querySelector('[data-back]').addEventListener('click', () => ctx.back('#/me'));
-      root.querySelector('[data-add]').addEventListener('click', add);
-      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+      root.querySelector('[data-add]').addEventListener('click', safeAdd);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); safeAdd(); } });
 
       listEl.addEventListener('click', async (e) => {
+        try {
         const ren = e.target.closest('[data-rename]');
         if (ren) {
           const i = Number(ren.dataset.rename);
@@ -96,6 +98,10 @@ export async function render(ctx) {
           await persist();
           paint();
           toast('删掉了');
+        }
+        } catch (err) {
+          console.error(err);
+          toast(failTip(err, '没改成，再试一次'));
         }
       });
     },

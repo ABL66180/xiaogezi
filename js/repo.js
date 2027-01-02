@@ -106,8 +106,9 @@ export async function purgeTrash() {
     const keys = list.filter((t) => !alive.includes(t)).map((t) => t.id)
       .concat(alive.slice(TRASH_MAX).map((t) => t.id));
     if (keys.length) {
-      await db.delMany('trash', keys);
-      await db.delMany('trashData', keys);
+      await db.tx(['trash', 'trashData'], (st) => {
+        for (const k of keys) { st.trash.delete(k); st.trashData.delete(k); }
+      });
     }
     return keys.length;
   } catch (e) {
@@ -116,12 +117,32 @@ export async function purgeTrash() {
   }
 }
 
-async function trashPut(kind, label, snap) {
-  const row = { id: uid('t'), kind, label: String(label || '').slice(0, 48), at: Date.now(), counts: snapCounts(snap) };
-  await db.put('trash', row);
-  await db.put('trashData', { id: row.id, snap });
+function trashRowOf(kind, label, snap) {
+  return { id: uid('t'), kind, label: String(label || '').slice(0, 48), at: Date.now(), counts: snapCounts(snap) };
+}
+
+/* 删除类操作统一走这里：把「写回收站快照」和「删正式数据」放进同一个多表事务，
+   任一步失败整体回滚；不会再出现东西已删掉、回收站里却找不到的情况 */
+async function commitDelete(kind, label, snap, dels, touchAreaIds = []) {
+  const row = trashRowOf(kind, label, snap);
+  const touched = [];
+  for (const id of new Set(touchAreaIds.filter(Boolean))) {
+    const a = await db.get('areas', id);
+    if (a) { a.updatedAt = Date.now(); touched.push(a); }
+  }
+  const stores = ['trash', 'trashData'];
+  for (const d of dels) stores.push(d.store);
+  if (touched.length) stores.push('areas');
+  await db.tx(stores, (st) => {
+    st.trash.put(row);
+    st.trashData.put({ id: row.id, snap });
+    for (const d of dels) for (const k of d.keys) st[d.store].delete(k);
+    for (const a of touched) st.areas.put(a);
+  });
+  snap.trashId = row.id;
+  invalidateData();
   await purgeTrash();
-  return row;
+  return snap;
 }
 
 export async function listTrash() {
@@ -257,13 +278,17 @@ export async function restoreTrash(id, opts = {}) {
 }
 
 export async function removeTrash(id) {
-  await db.del('trashData', id);
-  await db.del('trash', id);
+  await db.tx(['trash', 'trashData'], (st) => {
+    st.trashData.delete(id);
+    st.trash.delete(id);
+  });
 }
 
 export async function clearTrash() {
-  await db.clear('trash');
-  await db.clear('trashData');
+  await db.tx(['trash', 'trashData'], (st) => {
+    st.trash.clear();
+    st.trashData.clear();
+  });
 }
 
 /* ---------------- 储物区 ---------------- */
@@ -282,10 +307,13 @@ export async function createArea({ name, photos }) {
   const existing = await db.all('areas');
   const sort = existing.reduce((m, a) => Math.max(m, a.sort || 0), 0) + 1;
   const area = { id: uid('a'), name: name.trim(), sort, createdAt: now, updatedAt: now };
-  await db.put('areas', area);
   const rows = [];
   (photos || []).forEach((p, i) => rows.push(photoRow(area.id, p, i, now)));
-  await db.putMany('photos', rows);
+  // 储物区和照片放在同一个事务里：照片写失败就一起回滚，不会留下没有照片的空储物区
+  await db.tx(['areas', 'photos'], (st) => {
+    st.areas.put(area);
+    for (const row of rows) st.photos.put(row);
+  });
   invalidateData();
   return area.id;
 }
@@ -304,15 +332,14 @@ export async function deleteArea(areaId) {
   const photos = await db.byIndex('photos', 'areaId', areaId);
   const boxes = await db.byIndex('boxes', 'areaId', areaId);
   const items = await db.byIndex('items', 'areaId', areaId);
-  await db.delMany('items', items.map((x) => x.id));
-  await db.delMany('boxes', boxes.map((x) => x.id));
-  await db.delMany('photos', photos.map((x) => x.id));
-  await db.del('areas', areaId);
-  invalidateData();
   // 返回被删掉的快照（调用方用于「撤销」），同时进「最近删除」保留 7 天
   const snap = { areas: area ? [area] : [], photos, boxes, items };
-  const row = await trashPut('area', `储物区「${area ? area.name : '未命名'}」`, snap);
-  snap.trashId = row.id;
+  await commitDelete('area', `储物区「${area ? area.name : '未命名'}」`, snap, [
+    { store: 'items', keys: items.map((x) => x.id) },
+    { store: 'boxes', keys: boxes.map((x) => x.id) },
+    { store: 'photos', keys: photos.map((x) => x.id) },
+    { store: 'areas', keys: [areaId] },
+  ]);
   return snap;
 }
 
@@ -345,15 +372,19 @@ export async function deletePhoto(photoId) {
   const boxes = await db.byIndex('boxes', 'photoId', photoId);
   const items = [];
   for (const b of boxes) items.push(...await db.byIndex('items', 'boxId', b.id));
-  await db.delMany('items', items.map((x) => x.id));
-  await db.delMany('boxes', boxes.map((x) => x.id));
-  await db.del('photos', photoId);
-  if (photo) await touchArea(photo.areaId);
-  invalidateData();
   const snap = { areas: [], photos: photo ? [photo] : [], boxes, items };
+  const dels = [
+    { store: 'items', keys: items.map((x) => x.id) },
+    { store: 'boxes', keys: boxes.map((x) => x.id) },
+    { store: 'photos', keys: [photoId] },
+  ];
   if (photo) {
-    const row = await trashPut('photo', `照片「${photo.caption || ''}」`, snap);
-    snap.trashId = row.id;
+    await commitDelete('photo', `照片「${photo.caption || ''}」`, snap, dels, [photo.areaId]);
+  } else {
+    await db.tx(['items', 'boxes', 'photos'], (st) => {
+      for (const d of dels) for (const k of d.keys) st[d.store].delete(k);
+    });
+    invalidateData();
   }
   return snap;
 }
@@ -382,13 +413,11 @@ export async function deleteBox(boxId) {
   const box = await db.get('boxes', boxId);
   if (!box) return null;
   const items = await db.byIndex('items', 'boxId', boxId);
-  await db.delMany('items', items.map((x) => x.id));
-  await db.del('boxes', boxId);
-  await touchArea(box.areaId);
-  invalidateData();
   const snap = { boxes: [box], items };
-  const row = await trashPut('box', `格子「${box.name}」`, snap);
-  snap.trashId = row.id;
+  await commitDelete('box', `格子「${box.name}」`, snap, [
+    { store: 'items', keys: items.map((x) => x.id) },
+    { store: 'boxes', keys: [boxId] },
+  ], [box.areaId]);
   return snap;
 }
 
@@ -471,12 +500,8 @@ export async function saveItem(raw) {
 export async function deleteItem(itemId) {
   const it = await db.get('items', itemId);
   if (!it) return null;
-  await db.del('items', itemId);
-  await touchArea(it.areaId);
-  invalidateData();
   const snap = { items: [it] };
-  const row = await trashPut('item', `「${it.name}」`, snap);
-  snap.trashId = row.id;
+  await commitDelete('item', `「${it.name}」`, snap, [{ store: 'items', keys: [itemId] }], [it.areaId]);
   return snap;
 }
 
@@ -488,13 +513,9 @@ export async function deleteItems(ids) {
     if (it) list.push(it);
   }
   if (!list.length) return { items: [] };
-  await db.delMany('items', list.map((x) => x.id));
-  for (const areaId of new Set(list.map((x) => x.areaId))) await touchArea(areaId);
-  invalidateData();
   const snap = { items: list };
   const label = list.length === 1 ? `「${list[0].name}」` : `${list.length} 件东西`;
-  const row = await trashPut('items', label, snap);
-  snap.trashId = row.id;
+  await commitDelete('items', label, snap, [{ store: 'items', keys: list.map((x) => x.id) }], list.map((x) => x.areaId));
   return snap;
 }
 
@@ -700,4 +721,12 @@ export async function storageEstimate() {
     }
   } catch (e) { /* ignore */ }
   return { usage: 0, quota: 0 };
+}
+
+/* 写入前估算剩余空间够不够：浏览器不给配额信息时按「够」处理，不拦正常使用 */
+export async function checkSpace(needBytes) {
+  const need = Math.max(0, Math.ceil(Number(needBytes) || 0));
+  const { usage, quota } = await storageEstimate();
+  const free = quota > 0 ? Math.max(0, quota - usage) : 0;
+  return { ok: !quota || !need || free >= need, need, free, usage, quota };
 }

@@ -1,6 +1,6 @@
 // 搜索：名称模糊匹配 + 拼音首字母/全拼，可按分类、标签筛选，点结果定位到照片上的格子；支持批量选择（移动/改分类/删掉）
 import { allData, getCategories, deleteItems, moveItems, setItemsCategory, restoreDeleted } from '../repo.js';
-import { esc, debounce } from '../util.js';
+import { esc, debounce, failTip } from '../util.js';
 import { icon, stickerFor, toast, confirmSheet, busy } from '../ui.js';
 import { scoreName, markName } from '../search.js';
 import { bulkBarHTML, pickTargetBox, pickCategory } from '../bulk.js';
@@ -274,7 +274,7 @@ export async function render(ctx) {
           });
         } catch (e) {
           console.error(e);
-          toast('没删成，再试一次');
+          toast(failTip(e, '没删成，再试一次'));
         }
       };
 

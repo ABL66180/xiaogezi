@@ -1,7 +1,7 @@
 // 最近删除：删掉的储物区 / 格子 / 东西保留 7 天（最多 30 条），可以恢复，也可以彻底删掉
 import { listTrash, restoreTrash, removeTrash, clearTrash, purgeTrash, allData, TRASH_DAYS } from '../repo.js';
 import { pickTargetBox } from '../bulk.js';
-import { esc, stamp, fmtBytes } from '../util.js';
+import { esc, stamp, fmtBytes, failTip } from '../util.js';
 import { icon, toast, confirmSheet, busy } from '../ui.js';
 
 const KIND_ICON = { area: 'box', box: 'box', photo: 'image', item: 'tag', items: 'tag' };
@@ -111,7 +111,7 @@ export async function render(ctx) {
             rs.disabled = false;
           } catch (err) {
             console.error(err);
-            toast('没恢复成，再试一次');
+            toast(failTip(err, '没恢复成，再试一次'));
             rs.disabled = false;
           }
           return;
@@ -120,13 +120,13 @@ export async function render(ctx) {
         if (gone) {
           const yes = await confirmSheet({ title: '彻底删掉这一条？', message: '彻底删掉后找不回来了，里面的照片也会一起清掉。', okText: '彻底删掉', danger: true });
           if (!yes) return;
-          try { await removeTrash(gone.dataset.gone); ctx.refresh(); toast('已经彻底删掉了'); } catch (err) { console.error(err); toast('没删成，再试一次'); }
+          try { await removeTrash(gone.dataset.gone); ctx.refresh(); toast('已经彻底删掉了'); } catch (err) { console.error(err); toast(failTip(err, '没删成，再试一次')); }
           return;
         }
         if (t.closest('[data-clear-all]')) {
           const yes = await confirmSheet({ title: '清空最近删除？', message: '里面的东西会立刻彻底删掉，找不回来了；现在手机里的数据不受影响。', okText: '全部清空', danger: true });
           if (!yes) return;
-          try { await clearTrash(); ctx.refresh(); toast('最近删除已清空', 'ok'); } catch (err) { console.error(err); toast('没清成，再试一次'); }
+          try { await clearTrash(); ctx.refresh(); toast('最近删除已清空', 'ok'); } catch (err) { console.error(err); toast(failTip(err, '没清成，再试一次')); }
           return;
         }
         if (t.closest('[data-back]')) ctx.back('#/me');
